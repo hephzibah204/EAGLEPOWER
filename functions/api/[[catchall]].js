@@ -129,6 +129,22 @@ async function saveStaffAttendance(env, record) {
   return record;
 }
 
+// Service-to-service keys (added 2026-11-30 for the WhatsApp bot's attendance
+// reminders): the expected key lives in the D1 table service_keys, written by
+// an operator, never in source. Fails closed: no row, no access.
+async function getServiceKey(env, name) {
+  if (!env || !env.DB) return '';
+  try {
+    await env.DB.prepare(
+      `CREATE TABLE IF NOT EXISTS service_keys (name TEXT PRIMARY KEY, key TEXT NOT NULL, updated_at TEXT DEFAULT '')`
+    ).run();
+    const row = await env.DB.prepare('SELECT key FROM service_keys WHERE name = ?1').bind(name).first();
+    return row && typeof row.key === 'string' ? row.key : '';
+  } catch (_) {
+    return '';
+  }
+}
+
 // Today's date on the school clock (Africa/Lagos), YYYY-MM-DD.
 function lagosToday() {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lagos', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
@@ -1317,6 +1333,49 @@ async function handleRequest(context, dbData) {
       timestamp: new Date().toISOString(),
       version: '1.0.0',
       uptime: 'Edge V8 Isolate'
+    });
+  }
+
+  // 1a. Attendance reminder data for the WhatsApp bot (added 2026-11-30).
+  // Service-key auth (header x-attendance-reminder-key, expected value in the
+  // D1 service_keys table, fails closed). Returns the live teacher roster
+  // split by who has a staff_attendance_records row for the requested date,
+  // computed fresh from production data on every call: the bot fetches at
+  // 09:00 and again at 13:00, so anyone who clocks in between the two runs
+  // is already in `marked` on the second fetch and is not reminded again.
+  if (path === '/api/executive/attendance-reminder-data' && method === 'GET') {
+    const expected = await getServiceKey(env, 'attendance_reminder');
+    const given = request.headers.get('x-attendance-reminder-key') || '';
+    if (expected.length < 32 || given !== expected) {
+      return jsonResponse({ success: false, message: 'Unauthorized' }, 401);
+    }
+    const dateParam = url.searchParams.get('date') || '';
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(dateParam) && !Number.isNaN(Date.parse(dateParam)) ? dateParam : lagosToday();
+    const staffMerged = mergeStoredRecords(dbData.staff || [], await loadStoreMap(env, 'staff_store'));
+    const teachers = staffMerged.filter(s => s.user_role === 'teacher' && s.is_active !== 0 && s.is_active !== false);
+    const records = await loadStaffAttendance(env, date, date);
+    const markedById = new Map(records.map(r => [String(r.staff_id), r]));
+    const normPhone = (p) => {
+      const d = String(p || '').replace(/\D/g, '');
+      if (!d) return null;
+      const intl = d.startsWith('0') ? '234' + d.slice(1) : (d.startsWith('234') ? d : '234' + d);
+      return intl.length >= 12 ? intl : null;
+    };
+    const marked = [], unmarked = [], noPhone = [];
+    for (const t of teachers) {
+      const rec = markedById.get(String(t.id));
+      if (rec) {
+        marked.push({ staff_id: t.id, staff_no: t.staff_no || null, name: t.name, status: rec.status, clock_in: rec.clock_in || null, marked_by: rec.marked_by || null });
+      } else {
+        const phone = normPhone(t.phone);
+        if (phone) unmarked.push({ staff_id: t.id, staff_no: t.staff_no || null, name: t.name, phone, username: t.username || null });
+        else noPhone.push({ staff_id: t.id, staff_no: t.staff_no || null, name: t.name });
+      }
+    }
+    return jsonResponse({
+      success: true, source: 'portal-production', date,
+      teachers_total: teachers.length,
+      marked, unmarked, no_phone: noPhone,
     });
   }
 

@@ -1338,11 +1338,13 @@ async function handleRequest(context, dbData) {
 
   // 1a. Attendance reminder data for the WhatsApp bot (added 2026-11-30).
   // Service-key auth (header x-attendance-reminder-key, expected value in the
-  // D1 service_keys table, fails closed). Returns the live teacher roster
-  // split by who has a staff_attendance_records row for the requested date,
-  // computed fresh from production data on every call: the bot fetches at
-  // 09:00 and again at 13:00, so anyone who clocks in between the two runs
-  // is already in `marked` on the second fetch and is not reminded again.
+  // D1 service_keys table, fails closed). Returns two live sections computed
+  // fresh from production data on every call: `personal` (teachers split by
+  // who has a staff_attendance_records row for the date; the bot's 07:30
+  // clock-in reminder) and `register` (classes split by whether their
+  // attendance register is marked; the bot's 09:00 and 13:00 reminders).
+  // Because every run fetches fresh, the 13:00 register run already
+  // excludes any class whose register was marked after the 09:00 run.
   if (path === '/api/executive/attendance-reminder-data' && method === 'GET') {
     const expected = await getServiceKey(env, 'attendance_reminder');
     const given = request.headers.get('x-attendance-reminder-key') || '';
@@ -1372,10 +1374,52 @@ async function handleRequest(context, dbData) {
         else noPhone.push({ staff_id: t.id, staff_no: t.staff_no || null, name: t.name });
       }
     }
+    const personal = { teachers_total: teachers.length, marked, unmarked, no_phone: noPhone };
+
+    // Class-register section (spec corrected 2026-11-30): the 09:00 and
+    // 13:00 reminders target form teachers whose class register is not yet
+    // marked. A class counts as marked when attendance_records holds at
+    // least one row for it on the date; first_marked is the earliest
+    // updated_at (UTC ISO) so callers can split classes into marked
+    // before 09:00 / between 09:00 and 13:00 / after 13:00 Lagos.
+    const classesMerged = mergeStoredRecords(dbData.classes || [], await loadStoreMap(env, 'classes_store'));
+    const staffById = new Map(staffMerged.map(s => [String(s.id), s]));
+    let regRows = [];
+    if (env && env.DB) {
+      try {
+        const res = await env.DB.prepare(
+          'SELECT class_id, COUNT(*) AS records, MIN(updated_at) AS first_marked FROM attendance_records WHERE attendance_date = ?1 GROUP BY class_id'
+        ).bind(date).all();
+        regRows = res?.results || [];
+      } catch (_) {}
+    }
+    const regByClass = new Map(regRows.map(r => [String(r.class_id), r]));
+    const regMarked = [], regUnmarked = [], regNoPhone = [], regUnassigned = [];
+    for (const cls of classesMerged) {
+      const teacher = cls.class_teacher_id != null ? staffById.get(String(cls.class_teacher_id)) : null;
+      if (!teacher) { regUnassigned.push(cls.name); continue; }
+      const teacherInfo = { staff_id: teacher.id, staff_no: teacher.staff_no || null, name: teacher.name, phone: normPhone(teacher.phone), username: teacher.username || null };
+      const reg = regByClass.get(String(cls.id));
+      if (reg) {
+        regMarked.push({ class_id: cls.id, class_name: cls.name, records: reg.records || 0, first_marked: reg.first_marked || null, teacher: teacherInfo });
+      } else if (teacherInfo.phone) {
+        regUnmarked.push({ class_id: cls.id, class_name: cls.name, teacher: teacherInfo });
+      } else {
+        regNoPhone.push({ class_id: cls.id, class_name: cls.name, teacher: teacherInfo });
+      }
+    }
+    const register = {
+      classes_total: classesMerged.length,
+      classes_assigned: classesMerged.length - regUnassigned.length,
+      classes_unassigned: regUnassigned,
+      marked: regMarked, unmarked: regUnmarked, teacher_no_phone: regNoPhone,
+    };
+
     return jsonResponse({
       success: true, source: 'portal-production', date,
-      teachers_total: teachers.length,
-      marked, unmarked, no_phone: noPhone,
+      personal, register,
+      // Flat personal fields kept for the bot's first version.
+      teachers_total: teachers.length, marked, unmarked, no_phone: noPhone,
     });
   }
 

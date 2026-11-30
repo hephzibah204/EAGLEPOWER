@@ -1340,7 +1340,7 @@ async function handleRequest(context, dbData) {
   // Service-key auth (header x-attendance-reminder-key, expected value in the
   // D1 service_keys table, fails closed). Returns two live sections computed
   // fresh from production data on every call: `personal` (teachers split by
-  // who has a staff_attendance_records row for the date; the bot's 07:30
+  // who has a staff_attendance_records row for the date; the bot's 07:55
   // clock-in reminder) and `register` (classes split by whether their
   // attendance register is marked; the bot's 09:00 and 13:00 reminders).
   // Because every run fetches fresh, the 13:00 register run already

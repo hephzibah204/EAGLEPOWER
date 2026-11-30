@@ -1073,7 +1073,7 @@ https://eaglepower.pages.dev/portal/login?phone=${encodeURIComponent(intlPhone)}
       try {
         const body = raw ? JSON.parse(raw) : {};
         const run = REMINDER_RUNS.find(r => r.key === body.run)
-          || REMINDER_RUNS.find(r => r.key === (body.slot === 13 ? 'register-1300' : body.slot === 9 ? 'register-0900' : 'personal-0730'));
+          || REMINDER_RUNS.find(r => r.key === (body.slot === 13 ? 'register-1300' : body.slot === 9 ? 'register-0900' : 'personal-0755'));
         const date = body.date || lagosParts().iso;
         const result = await runAttendanceReminder({ run, date, sock: activeSocket, dryRun: !!body.dryRun });
         res.writeHead(result.success ? 200 : 502, { 'Content-Type': 'application/json' });
@@ -1186,7 +1186,7 @@ httpServer.listen(HTTP_PORT, '0.0.0.0', () => {
   console.log(`🌐 Bot HTTP Companion Gateway listening on http://0.0.0.0:${HTTP_PORT}`);
 });
 
-// Staff attendance reminders: Mon-Fri 07:30 personal clock-in, 09:00 and
+// Staff attendance reminders: Mon-Fri 07:55 personal clock-in, 09:00 and
 // 13:00 class register, Africa/Lagos. Recipients are fetched live from the
 // portal at each run (see attendanceReminder.js).
 const attendanceReminderScheduler = startAttendanceReminderScheduler(() => activeSocket);

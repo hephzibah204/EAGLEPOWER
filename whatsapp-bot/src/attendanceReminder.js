@@ -2,7 +2,7 @@
 // spec corrected the same day to cover BOTH kinds of attendance).
 //
 // Three runs every school day (Monday to Friday), all Africa/Lagos:
-//   07:30  PERSONAL attendance: every teacher who has not yet clocked in
+//   07:55  PERSONAL attendance: every teacher who has not yet clocked in
 //          under My Attendance on the portal gets a reminder.
 //   09:00  STUDENT attendance: every form teacher whose class register is
 //          not yet marked gets a reminder.
@@ -27,7 +27,7 @@ const STATE_FILE = path.join(process.env.DATA_DIR || '/data', 'attendance-remind
 const SCHOOL_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
 
 export const REMINDER_RUNS = [
-  { key: 'personal-0730', kind: 'personal', hour: 7, minute: 30, label: '07:30' },
+  { key: 'personal-0755', kind: 'personal', hour: 7, minute: 55, label: '07:55' },
   { key: 'register-0900', kind: 'register', hour: 9, minute: 0, label: '09:00' },
   { key: 'register-1300', kind: 'register', hour: 13, minute: 0, label: '13:00' },
 ];
@@ -70,9 +70,9 @@ export function nextRuns(from = new Date(), count = 6) {
   const runs = [];
   const cursor = new Date(from.getTime());
   cursor.setSeconds(0, 0);
-  cursor.setMinutes(cursor.getMinutes() <= 30 ? 30 : 60, 0, 0); // align to :00 / :30
-  for (let i = 0; i < 48 * 9 && runs.length < count; i++) {
-    cursor.setMinutes(cursor.getMinutes() + 30);
+  cursor.setMinutes(cursor.getMinutes() + (5 - (cursor.getMinutes() % 5 || 5)) % 60, 0, 0); // align to a 5-minute boundary
+  for (let i = 0; i < 288 * 9 && runs.length < count; i++) {
+    cursor.setMinutes(cursor.getMinutes() + 5);
     const p = lagosParts(cursor);
     if (!isSchoolDay(p.weekday)) continue;
     const run = REMINDER_RUNS.find(r => r.hour === p.hour && r.minute === p.minute);
@@ -149,7 +149,7 @@ const lagosHourFloat = (isoTs, dateIso) => {
 };
 
 // Full-day simulation from one fetch, using the real recorded times:
-// - personal 07:30 list: teachers who had not clocked in before 07:30.
+// - personal 07:55 list: teachers who had not clocked in before 07:55.
 // - register 09:00 list: classes whose register was not marked before 09:00.
 // - register 13:00 list: classes still unmarked at 13:00; the excluded list
 //   names the classes saved from a second reminder by marking in between.
@@ -159,10 +159,10 @@ export function simulateDay(data) {
   for (const m of personal.marked || []) {
     const h = lagosHourFloat(m.clock_in, data.date);
     if (h === null) pNoTime.push(m.name);
-    else if (h < 7.5) pBefore.push(m.name);
+    else if (h < 7 + 55 / 60) pBefore.push(m.name);
     else pAfter.push(m.name);
   }
-  const personalList730 = [...(personal.unmarked || []).map(t => t.name), ...pAfter, ...pNoTime];
+  const personalList755 = [...(personal.unmarked || []).map(t => t.name), ...pAfter, ...pNoTime];
 
   const register = data.register || {};
   const rBefore9 = [], r9to13 = [], rAfter13 = [];
@@ -178,8 +178,8 @@ export function simulateDay(data) {
     date: data.date,
     personal: {
       teachers_total: personal.teachers_total,
-      marked_before_0730: pBefore,
-      list_0730: personalList730,
+      marked_before_0755: pBefore,
+      list_0755: personalList755,
       no_phone: (personal.no_phone || []).map(t => t.name),
     },
     register: {
@@ -281,7 +281,7 @@ export function startAttendanceReminderScheduler(getSocket) {
   };
   setInterval(() => { tick().catch(err => console.warn('[Attendance Reminder] tick error:', err.message)); }, 60 * 1000);
   setTimeout(() => { tick().catch(() => {}); }, 30 * 1000);
-  console.log('[Attendance Reminder] Scheduler active: Mon-Fri 07:30 personal, 09:00 + 13:00 class register (Africa/Lagos).');
+  console.log('[Attendance Reminder] Scheduler active: Mon-Fri 07:55 personal, 09:00 + 13:00 class register (Africa/Lagos).');
   return {
     status: () => ({
       enabled: true,

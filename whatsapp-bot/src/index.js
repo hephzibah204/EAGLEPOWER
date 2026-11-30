@@ -27,6 +27,14 @@ import {
   getStaffPayslipByPhoneOrNumber,
 } from "./smsService.js";
 import { getWeeklyReportText } from "./productionReport.js";
+import {
+  startAttendanceReminderScheduler,
+  runAttendanceReminder,
+  fetchReminderData,
+  simulateSlots,
+  reminderText,
+  lagosParts,
+} from "./attendanceReminder.js";
 import { processConversationalMessage } from "./aiBrain.js";
 
 const AUTH_DIR = process.env.AUTH_DIR || path.join(process.cwd(), "auth_info");
@@ -1004,6 +1012,73 @@ https://eaglepower.pages.dev/portal/login?phone=${encodeURIComponent(intlPhone)}
     return;
   }
 
+  // Staff attendance reminders (added 2026-11-30): status, dry-run proof and
+  // a single labelled test send. The twice-daily weekday runs themselves are
+  // driven by the scheduler started below, not by HTTP.
+  if (url.pathname === '/attendance-reminder-status' && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ success: true, ...(attendanceReminderScheduler?.status() || { enabled: false }) }));
+    return;
+  }
+
+  if (url.pathname === '/attendance-reminder-dry-run' && (req.method === 'GET' || req.method === 'POST')) {
+    (async () => {
+      const date = url.searchParams.get('date') || lagosParts().iso;
+      const data = await fetchReminderData(date);
+      if (!data) {
+        res.writeHead(502, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: 'Reminder data unavailable from the portal.' }));
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ success: true, simulation: simulateSlots(data) }));
+    })().catch(err => {
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ success: false, error: err.message }));
+    });
+    return;
+  }
+
+  if (url.pathname === '/attendance-reminder-test' && req.method === 'POST') {
+    let raw = '';
+    req.on('data', chunk => { raw += chunk; });
+    req.on('end', async () => {
+      try {
+        const body = raw ? JSON.parse(raw) : {};
+        const clean = String(body.phone || '').replace(/\D/g, '');
+        const intlPhone = clean.startsWith('0') ? '234' + clean.slice(1) : (clean.startsWith('234') ? clean : '234' + clean);
+        if (!activeSocket) throw new Error('WhatsApp socket not ready.');
+        const text = '*TEST MESSAGE (not a real reminder)*\n\n' + reminderText({ name: body.name || 'Test Teacher' }, 9, lagosParts().iso);
+        await activeSocket.sendMessage(`${intlPhone}@s.whatsapp.net`, { text });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, sent_to: intlPhone }));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: err.message }));
+      }
+    });
+    return;
+  }
+
+  if (url.pathname === '/attendance-reminder-run' && req.method === 'POST') {
+    let raw = '';
+    req.on('data', chunk => { raw += chunk; });
+    req.on('end', async () => {
+      try {
+        const body = raw ? JSON.parse(raw) : {};
+        const slot = body.slot === 13 ? 13 : 9;
+        const date = body.date || lagosParts().iso;
+        const result = await runAttendanceReminder({ slot, date, sock: activeSocket, dryRun: !!body.dryRun });
+        res.writeHead(result.success ? 200 : 502, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(result));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: err.message }));
+      }
+    });
+    return;
+  }
+
   // Trigger Weekly Executive Report Dispatch to Leadership or custom phone
   if (url.pathname === '/dispatch-weekly-report' && (req.method === 'POST' || req.method === 'GET')) {
     let raw = '';
@@ -1103,6 +1178,10 @@ setInterval(() => {
 httpServer.listen(HTTP_PORT, '0.0.0.0', () => {
   console.log(`🌐 Bot HTTP Companion Gateway listening on http://0.0.0.0:${HTTP_PORT}`);
 });
+
+// Staff attendance reminders: Mon-Fri 09:00 + 13:00 Africa/Lagos, recipients
+// fetched live from the portal at each run (see attendanceReminder.js).
+const attendanceReminderScheduler = startAttendanceReminderScheduler(() => activeSocket);
 
 startBot().catch((err) => {
   console.error("Fatal Bot Error:", err);

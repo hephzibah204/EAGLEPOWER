@@ -1,15 +1,19 @@
-// Staff attendance reminders for Eagle Power Schools (added 2026-11-30).
+// Staff attendance reminders for Eagle Power Schools (added 2026-11-30,
+// spec corrected the same day to cover BOTH kinds of attendance).
 //
-// Twice every school day (Monday to Friday), at 09:00 and 13:00 Africa/Lagos,
-// every teacher who has NOT marked their staff attendance on the portal for
-// that day receives a WhatsApp reminder from the school bot.
+// Three runs every school day (Monday to Friday), all Africa/Lagos:
+//   07:30  PERSONAL attendance: every teacher who has not yet clocked in
+//          under My Attendance on the portal gets a reminder.
+//   09:00  STUDENT attendance: every form teacher whose class register is
+//          not yet marked gets a reminder.
+//   13:00  STUDENT attendance again, with the recipient list re-fetched
+//          live at send time, so a teacher who marked the register after
+//          the 09:00 reminder is NOT reminded again.
 //
-// The recipient list is NEVER cached and NEVER read from the bot's local
+// Recipient lists are NEVER cached and NEVER read from the bot's local
 // snapshot: each run fetches the portal's production endpoint
-// /api/executive/attendance-reminder-data at send time. The 13:00 run
-// therefore re-checks live attendance, and any teacher who clocked in after
-// the 09:00 reminder (or at any point before 13:00) is already marked on
-// the second fetch and is not reminded again.
+// /api/executive/attendance-reminder-data at send time and uses the real
+// phone numbers from the live roster.
 //
 // Auth: the shared service key in env ATTENDANCE_REMINDER_KEY, sent as the
 // x-attendance-reminder-key header; the portal checks it against its D1
@@ -20,8 +24,13 @@ import path from 'node:path';
 
 const PORTAL_BASE = (process.env.PORTAL_BASE_URL || 'https://eaglepowerschools.com.ng').replace(/\/$/, '');
 const STATE_FILE = path.join(process.env.DATA_DIR || '/data', 'attendance-reminder-state.json');
-export const REMINDER_SLOTS = [9, 13]; // Africa/Lagos hours
 const SCHOOL_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
+
+export const REMINDER_RUNS = [
+  { key: 'personal-0730', kind: 'personal', hour: 7, minute: 30, label: '07:30' },
+  { key: 'register-0900', kind: 'register', hour: 9, minute: 0, label: '09:00' },
+  { key: 'register-1300', kind: 'register', hour: 13, minute: 0, label: '13:00' },
+];
 
 export function lagosParts(date = new Date()) {
   const parts = Object.fromEntries(
@@ -42,28 +51,32 @@ export function isSchoolDay(weekday) {
   return SCHOOL_DAYS.includes(weekday);
 }
 
-// Which slot is due at `date`, given the set of already-fired "YYYY-MM-DD#H"
-// keys? A slot is due for the whole of its Lagos hour on a school day, so a
-// bot restart inside the hour still fires exactly once.
-export function dueSlot(date, fired) {
+// Which run is due at `date`, given the set of already-fired
+// "YYYY-MM-DD#run-key" keys? A run is due from its scheduled Lagos time
+// until one hour later on a school day, so a bot restart inside that
+// window still fires it exactly once.
+export function dueRun(date, fired) {
   const p = lagosParts(date);
   if (!isSchoolDay(p.weekday)) return null;
-  for (const slot of REMINDER_SLOTS) {
-    if (p.hour === slot && !fired.has(`${p.iso}#${slot}`)) return slot;
+  const nowMinutes = p.hour * 60 + p.minute;
+  for (const run of REMINDER_RUNS) {
+    const start = run.hour * 60 + run.minute;
+    if (nowMinutes >= start && nowMinutes < start + 60 && !fired.has(`${p.iso}#${run.key}`)) return run;
   }
   return null;
 }
 
-export function nextRuns(from = new Date(), count = 4) {
+export function nextRuns(from = new Date(), count = 6) {
   const runs = [];
   const cursor = new Date(from.getTime());
-  cursor.setMinutes(0, 0, 0);
-  for (let i = 0; i < 24 * 9 && runs.length < count; i++) {
-    cursor.setHours(cursor.getHours() + 1);
+  cursor.setSeconds(0, 0);
+  cursor.setMinutes(cursor.getMinutes() <= 30 ? 30 : 60, 0, 0); // align to :00 / :30
+  for (let i = 0; i < 48 * 9 && runs.length < count; i++) {
+    cursor.setMinutes(cursor.getMinutes() + 30);
     const p = lagosParts(cursor);
-    if (isSchoolDay(p.weekday) && REMINDER_SLOTS.includes(p.hour)) {
-      runs.push({ date: p.iso, weekday: p.weekday, slot: p.hour, at: cursor.toISOString() });
-    }
+    if (!isSchoolDay(p.weekday)) continue;
+    const run = REMINDER_RUNS.find(r => r.hour === p.hour && r.minute === p.minute);
+    if (run) runs.push({ date: p.iso, weekday: p.weekday, run: run.key, kind: run.kind, label: run.label, at: cursor.toISOString() });
   }
   return runs;
 }
@@ -91,49 +104,95 @@ export async function fetchReminderData(dateIso) {
   }
 }
 
-export function reminderText(teacher, slot, dateIso) {
-  const dayLabel = new Date(`${dateIso}T12:00:00Z`).toLocaleDateString('en-GB', {
-    weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC',
-  });
-  const greeting = slot === 9 ? 'Good morning' : 'Good afternoon';
-  const lead = slot === 9
-    ? 'This is a reminder that your staff attendance for today has not been marked yet.'
-    : 'This is a second reminder that your staff attendance for today is still not marked.';
-  return `🦅 *EAGLE POWER SCHOOLS, AWKA*\n\n${greeting}, ${teacher.name}.\n\n${lead}\n\nPlease open the portal and clock in under *My Attendance*:\nhttps://eaglepowerschools.com.ng\n\n📅 ${dayLabel}\n\nThank you.`;
+const dayLabel = (dateIso) => new Date(`${dateIso}T12:00:00Z`).toLocaleDateString('en-GB', {
+  weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC',
+});
+
+export function personalText(teacher, dateIso) {
+  return `🦅 *EAGLE POWER SCHOOLS, AWKA*\n\nGood morning, ${teacher.name}.\n\nThis is a reminder that you have not yet clocked in for today. Please open the portal and mark your attendance under *My Attendance*:\nhttps://eaglepowerschools.com.ng\n\n📅 ${dayLabel(dateIso)}\n\nThank you.`;
 }
 
-// Split a day's data into the two reminder lists, using each marked
-// teacher's real clock-in time (stored as a UTC ISO timestamp):
-// - the 09:00 list is everyone who had not marked before 09:00 Lagos;
-// - the 13:00 list is everyone who had still not marked by 13:00 Lagos;
-// - excludedAt13 names the teachers the 13:00 run must NOT remind because
-//   they marked between 09:00 and 13:00.
-export function simulateSlots(data) {
-  const lagosHourFloat = (isoTs) => {
-    if (!isoTs) return null;
-    const p = lagosParts(new Date(isoTs));
-    return p.hour + p.minute / 60;
-  };
-  const before9 = [], between9and13 = [], after13 = [], noTime = [];
-  for (const m of data.marked || []) {
-    const h = lagosHourFloat(m.clock_in);
-    if (h === null) noTime.push(m);
-    else if (h < 9) before9.push(m);
-    else if (h < 13) between9and13.push(m);
-    else after13.push(m);
+export function registerText(teacher, classNames, run, dateIso) {
+  const afternoon = run.hour >= 12;
+  const greeting = afternoon ? 'Good afternoon' : 'Good morning';
+  const classes = classNames.join(', ');
+  const noun = classNames.length > 1 ? 'class registers' : 'class register';
+  const lead = afternoon
+    ? `This is a second reminder that the ${noun} for ${classes} ${classNames.length > 1 ? 'have' : 'has'} still not been marked for today.`
+    : `This is a reminder that the ${noun} for ${classes} ${classNames.length > 1 ? 'have' : 'has'} not been marked yet for today.`;
+  return `🦅 *EAGLE POWER SCHOOLS, AWKA*\n\n${greeting}, ${teacher.name}.\n\n${lead}\n\nPlease open the portal and mark your class attendance:\nhttps://eaglepowerschools.com.ng\n\n📅 ${dayLabel(dateIso)}\n\nThank you.`;
+}
+
+// Group the register section's unmarked classes by teacher, so a teacher
+// with two unmarked classes gets ONE message naming both.
+export function groupRegisterRecipients(register) {
+  const byPhone = new Map();
+  for (const u of register?.unmarked || []) {
+    const t = u.teacher;
+    if (!t?.phone) continue;
+    if (!byPhone.has(t.phone)) byPhone.set(t.phone, { teacher: t, classes: [] });
+    byPhone.get(t.phone).classes.push(u.class_name);
   }
-  const names = (arr) => arr.map(x => x.name);
+  return [...byPhone.values()];
+}
+
+// Lagos time of a recorded timestamp as an hour float ON the data's date.
+// A register saved the next morning for yesterday's date (a real pattern:
+// Primary 1's Friday register was saved Saturday 09:35) must count as
+// "not marked in time" for that date, not as a 09:35 marking.
+const lagosHourFloat = (isoTs, dateIso) => {
+  if (!isoTs) return null;
+  const p = lagosParts(new Date(isoTs));
+  if (dateIso && p.iso > dateIso) return 99; // marked after the day ended
+  if (dateIso && p.iso < dateIso) return -1; // marked before the day began
+  return p.hour + p.minute / 60;
+};
+
+// Full-day simulation from one fetch, using the real recorded times:
+// - personal 07:30 list: teachers who had not clocked in before 07:30.
+// - register 09:00 list: classes whose register was not marked before 09:00.
+// - register 13:00 list: classes still unmarked at 13:00; the excluded list
+//   names the classes saved from a second reminder by marking in between.
+export function simulateDay(data) {
+  const personal = data.personal || {};
+  const pBefore = [], pAfter = [], pNoTime = [];
+  for (const m of personal.marked || []) {
+    const h = lagosHourFloat(m.clock_in, data.date);
+    if (h === null) pNoTime.push(m.name);
+    else if (h < 7.5) pBefore.push(m.name);
+    else pAfter.push(m.name);
+  }
+  const personalList730 = [...(personal.unmarked || []).map(t => t.name), ...pAfter, ...pNoTime];
+
+  const register = data.register || {};
+  const rBefore9 = [], r9to13 = [], rAfter13 = [];
+  for (const m of register.marked || []) {
+    const h = lagosHourFloat(m.first_marked, data.date);
+    const label = `${m.class_name} (${m.teacher?.name || 'no teacher'})`;
+    if (h === null || h >= 13) rAfter13.push(label);
+    else if (h < 9) rBefore9.push(label);
+    else r9to13.push(label);
+  }
+  const unmarkedLabels = (register.unmarked || []).map(u => `${u.class_name} (${u.teacher?.name})`);
   return {
     date: data.date,
-    teachers_total: data.teachers_total,
-    marked_before_9: names(before9),
-    marked_9_to_13: names(between9and13),
-    marked_after_13: names(after13),
-    marked_without_time: names(noTime),
-    list_9am: [...names(data.unmarked || []), ...names(between9and13), ...names(after13), ...names(noTime)],
-    list_1pm: [...names(data.unmarked || []), ...names(after13)],
-    excluded_at_1pm_because_marked_after_9am: names(between9and13),
-    no_phone: names(data.no_phone || []),
+    personal: {
+      teachers_total: personal.teachers_total,
+      marked_before_0730: pBefore,
+      list_0730: personalList730,
+      no_phone: (personal.no_phone || []).map(t => t.name),
+    },
+    register: {
+      classes_total: register.classes_total,
+      classes_assigned: register.classes_assigned,
+      classes_unassigned: register.classes_unassigned || [],
+      marked_before_9: rBefore9,
+      marked_9_to_13: r9to13,
+      list_9am: [...unmarkedLabels, ...r9to13, ...rAfter13],
+      list_1pm: [...unmarkedLabels, ...rAfter13],
+      excluded_at_1pm_because_marked_after_9am: r9to13,
+      teacher_no_phone: (register.teacher_no_phone || []).map(u => `${u.class_name} (${u.teacher?.name})`),
+    },
   };
 }
 
@@ -148,7 +207,8 @@ function loadState() {
 
 function saveState(state) {
   try {
-    const fired = [...state.fired].filter(k => k >= `${new Date(Date.now() - 14 * 86400000).toISOString().slice(0, 10)}#`);
+    const cutoff = `${new Date(Date.now() - 14 * 86400000).toISOString().slice(0, 10)}#`;
+    const fired = [...state.fired].filter(k => k >= cutoff);
     fs.writeFileSync(STATE_FILE, JSON.stringify({ fired, lastRuns: state.lastRuns.slice(-20) }, null, 2));
   } catch (err) {
     console.warn('[Attendance Reminder] Could not persist state:', err.message);
@@ -157,25 +217,38 @@ function saveState(state) {
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
-export async function runAttendanceReminder({ slot, date, sock, dryRun = false }) {
+export async function runAttendanceReminder({ run, date, sock, dryRun = false }) {
   const data = await fetchReminderData(date);
   if (!data) return { success: false, reason: 'Production reminder data unavailable; nothing sent.' };
+  let recipients;
+  if (run.kind === 'personal') {
+    recipients = (data.personal?.unmarked || []).map(t => ({ teacher: t, classes: null }));
+  } else {
+    recipients = groupRegisterRecipients(data.register);
+  }
   const base = {
-    success: true, date, slot, dryRun,
-    teachers_total: data.teachers_total,
-    marked_count: (data.marked || []).length,
-    recipient_count: (data.unmarked || []).length,
-    no_phone: (data.no_phone || []).map(t => t.name),
+    success: true, date, run: run.key, kind: run.kind, dryRun,
+    recipient_count: recipients.length,
+    recipients: recipients.map(r => ({ name: r.teacher.name, phone: r.teacher.phone, classes: r.classes })),
   };
-  if (dryRun) return { ...base, would_send_to: (data.unmarked || []).map(t => ({ name: t.name, phone: t.phone })) };
+  if (run.kind === 'register') {
+    base.classes_unassigned = data.register?.classes_unassigned || [];
+    base.teacher_no_phone = (data.register?.teacher_no_phone || []).map(u => u.class_name);
+  } else {
+    base.no_phone = (data.personal?.no_phone || []).map(t => t.name);
+  }
+  if (dryRun) return base;
   if (!sock) return { success: false, reason: 'WhatsApp socket not ready; nothing sent.' };
   const sent = [], failed = [];
-  for (const t of data.unmarked || []) {
+  for (const r of recipients) {
+    const text = run.kind === 'personal'
+      ? personalText(r.teacher, date)
+      : registerText(r.teacher, r.classes, run, date);
     try {
-      await sock.sendMessage(`${t.phone}@s.whatsapp.net`, { text: reminderText(t, slot, date) });
-      sent.push(t.name);
+      await sock.sendMessage(`${r.teacher.phone}@s.whatsapp.net`, { text });
+      sent.push(r.teacher.name);
     } catch (err) {
-      failed.push({ name: t.name, error: err.message });
+      failed.push({ name: r.teacher.name, error: err.message });
     }
     await sleep(800);
   }
@@ -187,20 +260,20 @@ export function startAttendanceReminderScheduler(getSocket) {
   let inFlight = false;
   const tick = async () => {
     if (inFlight) return;
-    const slot = dueSlot(new Date(), state.fired);
-    if (slot === null) return;
+    const run = dueRun(new Date(), state.fired);
+    if (!run) return;
     inFlight = true;
     try {
       const { iso } = lagosParts();
-      const result = await runAttendanceReminder({ slot, date: iso, sock: getSocket() });
+      const result = await runAttendanceReminder({ run, date: iso, sock: getSocket() });
       if (result.success) {
-        state.fired.add(`${iso}#${slot}`);
-        state.lastRuns.push({ date: iso, slot, at: new Date().toISOString(), sent: result.sent?.length ?? 0, failed: result.failed?.length ?? 0 });
+        state.fired.add(`${iso}#${run.key}`);
+        state.lastRuns.push({ date: iso, run: run.key, kind: run.kind, at: new Date().toISOString(), sent: result.sent?.length ?? 0, failed: result.failed?.length ?? 0 });
         saveState(state);
-        console.log(`[Attendance Reminder] ${iso} ${slot}:00 run complete: ${result.sent?.length ?? 0} sent, ${result.failed?.length ?? 0} failed.`);
+        console.log(`[Attendance Reminder] ${iso} ${run.key} complete: ${result.sent?.length ?? 0} sent, ${result.failed?.length ?? 0} failed.`);
       } else {
-        // Leave the slot unfired so a later tick inside the same hour retries.
-        console.warn(`[Attendance Reminder] ${iso} ${slot}:00 run did not complete: ${result.reason}`);
+        // Leave the run unfired so a later tick inside its window retries.
+        console.warn(`[Attendance Reminder] ${iso} ${run.key} did not complete: ${result.reason}`);
       }
     } finally {
       inFlight = false;
@@ -208,7 +281,7 @@ export function startAttendanceReminderScheduler(getSocket) {
   };
   setInterval(() => { tick().catch(err => console.warn('[Attendance Reminder] tick error:', err.message)); }, 60 * 1000);
   setTimeout(() => { tick().catch(() => {}); }, 30 * 1000);
-  console.log('[Attendance Reminder] Scheduler active: Mon-Fri 09:00 and 13:00 Africa/Lagos.');
+  console.log('[Attendance Reminder] Scheduler active: Mon-Fri 07:30 personal, 09:00 + 13:00 class register (Africa/Lagos).');
   return {
     status: () => ({
       enabled: true,

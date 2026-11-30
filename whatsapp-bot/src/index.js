@@ -31,8 +31,10 @@ import {
   startAttendanceReminderScheduler,
   runAttendanceReminder,
   fetchReminderData,
-  simulateSlots,
-  reminderText,
+  simulateDay,
+  personalText,
+  registerText,
+  REMINDER_RUNS,
   lagosParts,
 } from "./attendanceReminder.js";
 import { processConversationalMessage } from "./aiBrain.js";
@@ -1031,7 +1033,7 @@ https://eaglepower.pages.dev/portal/login?phone=${encodeURIComponent(intlPhone)}
         return;
       }
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ success: true, simulation: simulateSlots(data) }));
+      res.end(JSON.stringify({ success: true, simulation: simulateDay(data) }));
     })().catch(err => {
       res.writeHead(500, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ success: false, error: err.message }));
@@ -1048,7 +1050,11 @@ https://eaglepower.pages.dev/portal/login?phone=${encodeURIComponent(intlPhone)}
         const clean = String(body.phone || '').replace(/\D/g, '');
         const intlPhone = clean.startsWith('0') ? '234' + clean.slice(1) : (clean.startsWith('234') ? clean : '234' + clean);
         if (!activeSocket) throw new Error('WhatsApp socket not ready.');
-        const text = '*TEST MESSAGE (not a real reminder)*\n\n' + reminderText({ name: body.name || 'Test Teacher' }, 9, lagosParts().iso);
+        const sampleTeacher = { name: body.name || 'Test Teacher' };
+        const sample = body.kind === 'register'
+          ? registerText(sampleTeacher, ['Primary 3'], REMINDER_RUNS[1], lagosParts().iso)
+          : personalText(sampleTeacher, lagosParts().iso);
+        const text = '*TEST MESSAGE (not a real reminder)*\n\n' + sample;
         await activeSocket.sendMessage(`${intlPhone}@s.whatsapp.net`, { text });
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ success: true, sent_to: intlPhone }));
@@ -1066,9 +1072,10 @@ https://eaglepower.pages.dev/portal/login?phone=${encodeURIComponent(intlPhone)}
     req.on('end', async () => {
       try {
         const body = raw ? JSON.parse(raw) : {};
-        const slot = body.slot === 13 ? 13 : 9;
+        const run = REMINDER_RUNS.find(r => r.key === body.run)
+          || REMINDER_RUNS.find(r => r.key === (body.slot === 13 ? 'register-1300' : body.slot === 9 ? 'register-0900' : 'personal-0730'));
         const date = body.date || lagosParts().iso;
-        const result = await runAttendanceReminder({ slot, date, sock: activeSocket, dryRun: !!body.dryRun });
+        const result = await runAttendanceReminder({ run, date, sock: activeSocket, dryRun: !!body.dryRun });
         res.writeHead(result.success ? 200 : 502, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(result));
       } catch (err) {
@@ -1179,8 +1186,9 @@ httpServer.listen(HTTP_PORT, '0.0.0.0', () => {
   console.log(`🌐 Bot HTTP Companion Gateway listening on http://0.0.0.0:${HTTP_PORT}`);
 });
 
-// Staff attendance reminders: Mon-Fri 09:00 + 13:00 Africa/Lagos, recipients
-// fetched live from the portal at each run (see attendanceReminder.js).
+// Staff attendance reminders: Mon-Fri 07:30 personal clock-in, 09:00 and
+// 13:00 class register, Africa/Lagos. Recipients are fetched live from the
+// portal at each run (see attendanceReminder.js).
 const attendanceReminderScheduler = startAttendanceReminderScheduler(() => activeSocket);
 
 startBot().catch((err) => {

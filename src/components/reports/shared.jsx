@@ -205,3 +205,96 @@ export function toDossierReport(data) {
     },
   };
 }
+
+// Promotion decision from a REAL average. No average -> null (blank on
+// the card), never a default verdict.
+export function promotionForAverage(avg) {
+  if (avg === null || avg === undefined || !Number.isFinite(Number(avg))) return null;
+  return Number(avg) >= 50 ? 'PROMOTED' : 'ADVISED TO REPEAT';
+}
+
+// Map EaglePower's standard_report onto the Annual Cumulative template's
+// data shape, fed by the payload's annual_progression matrix. Figures for
+// terms with no marks stay undefined and render as dashes; the promotion
+// verdict is exposed only when the annual record is complete.
+export function toDossierAnnualReport(data) {
+  if (!data) return data;
+  const school = data.school || {};
+  const student = data.student || {};
+  const extrasIn = data.extras || {};
+  const annual = data.annual_progression || {};
+  const matrix = Array.isArray(annual.subjects_matrix) ? annual.subjects_matrix : [];
+
+  const scores = {};
+  let grandTotal = 0;
+  let anyScore = false;
+  for (const row of matrix) {
+    const present = [row.term1, row.term2, row.term3].filter(v => v !== null && v !== undefined);
+    const cumulativeTotal = present.length ? present.reduce((a, b) => a + b, 0) : undefined;
+    if (cumulativeTotal !== undefined) { grandTotal += cumulativeTotal; anyScore = true; }
+    scores[row.subject] = {
+      term1Total: row.term1 ?? undefined,
+      term2Total: row.term2 ?? undefined,
+      term3Total: row.term3 ?? undefined,
+      cumulativeTotal,
+      cumulativeAvg: row.annual_average ?? undefined,
+      grade: row.annual_grade || undefined,
+      remark: row.annual_remark || undefined,
+      termsAssessed: row.terms_present ?? present.length,
+    };
+  }
+  // Terms assessed: derived from the matrix itself (a term counts when at
+  // least one subject carries a total for it).
+  const termHas = (key) => matrix.some(r => r[key] !== null && r[key] !== undefined);
+  const termsAssessed = ['term1', 'term2', 'term3'].filter(termHas).length;
+  const subjectCount = matrix.length;
+  const finalTerm = termOrdinal(school.term) === 3;
+  const annualPosition = (annual.annual_position && annual.annual_position !== '—' ? annual.annual_position : undefined)
+    ?? (student.position && student.position !== '—' ? student.position : undefined);
+
+  // The annual card's trait rows use display names; map the pupil's
+  // entered ratings onto them. Unentered traits stay absent (dash).
+  const traits = {};
+  const t = extrasIn.traits || {};
+  const p = extrasIn.psychomotor || {};
+  const put = (label, v) => { if (v !== null && v !== undefined) traits[label] = v; };
+  put('Punctuality & Regularity', t.punctuality);
+  put('Politeness & Courtesy', t.politeness);
+  put('Neatness & Personal Hygiene', t.neatness);
+  put('Honesty & Reliability', t.honesty);
+  put('Attentiveness in Class', t.attentiveness);
+  put('Leadership & Teamwork', t.relationship);
+  put('Handwriting & Presentation', p.handwriting);
+  put('Sports & Physical Agility', p.sports);
+
+  return {
+    ...data,
+    school: {
+      ...school,
+      resumptionDate: extrasIn.nextTermBegins || undefined,
+    },
+    student: {
+      ...student,
+      totalStudents: annual.annual_class_size ?? student.classSize ?? student.totalEnrolled,
+      position: annualPosition,
+      grandTotal: anyScore ? grandTotal : undefined,
+      maxGrandTotal: subjectCount && termsAssessed ? subjectCount * termsAssessed * 100 : undefined,
+      average: annual.annual_cumulative_average ?? undefined,
+      termsAssessed,
+      termsTotal: 3,
+      sessionComplete: !!annual.annual_complete,
+      promotionStatus: (annual.annual_complete && annual.annual_promotion_status && annual.annual_promotion_status !== 'PROGRESSING')
+        ? annual.annual_promotion_status
+        : undefined,
+    },
+    scores,
+    extras: {
+      comments: extrasIn.comments || {},
+      attendance: extrasIn.attendance || undefined,
+      traits: Object.keys(traits).length ? traits : undefined,
+      promotion: finalTerm ? (extrasIn.promotion || undefined) : undefined,
+      nextTermBegins: extrasIn.nextTermBegins || undefined,
+    },
+    grades: data.grades || [],
+  };
+}

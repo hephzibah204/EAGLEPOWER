@@ -5,6 +5,7 @@ import { AlQalamClassicTemplate } from './AlQalamClassicTemplate';
 import { ClassicProfessionalTemplate } from './ClassicProfessionalTemplate';
 import { PrimarySchoolTemplate } from './PrimarySchoolTemplate';
 import { NurseryColorfulTemplate } from './NurseryColorfulTemplate';
+import { AnnualCumulativeTemplate } from './AnnualCumulativeTemplate';
 import { Layout, CheckCircle, Sparkles, Check, RefreshCw, Info } from 'lucide-react';
 import { getApiBase, getSessionToken, apiFetch as fetch } from '../../config/api';
 
@@ -83,7 +84,8 @@ const templates = [
   { id: 'ALQALAM', name: 'Heritage Classic (Al Qalam)', desc: 'Dual-domain character, moral conduct and WAEC academic mastery layout' },
   { id: 'PRIMARY', name: 'Primary School Theme', desc: 'Vibrant sky-blue themed report card designed for Primary 1 – 6 pupils' },
   { id: 'NURSERY', name: 'Nursery Colorful', desc: 'Playful early childhood developmental milestones for Creche & Nursery' },
-  { id: 'CLASSIC', name: 'Classic Professional', desc: 'Double-bordered formal serif monochrome print template' }
+  { id: 'CLASSIC', name: 'Classic Professional', desc: 'Double-bordered formal serif monochrome print template' },
+  { id: 'ANNUAL', name: 'Annual Cumulative', desc: 'Full-session cumulative sheet: all three term totals per subject, annual average, rank and promotion decision' }
 ];
 
 export const TemplateGallery = ({ selectedTemplate = 'ELITE', onSelectTemplate, previewData, authToken, apiBase }) => {
@@ -142,6 +144,8 @@ export const TemplateGallery = ({ selectedTemplate = 'ELITE', onSelectTemplate, 
         return <NurseryColorfulTemplate data={data} />;
       case 'CLASSIC':
         return <ClassicProfessionalTemplate data={data} />;
+      case 'ANNUAL':
+        return <AnnualCumulativeTemplate data={data} />;
       default:
         return <EliteModernTemplate data={data} />;
     }

@@ -84,6 +84,7 @@ import { AlQalamClassicTemplate } from './reports/AlQalamClassicTemplate';
 import { PrimarySchoolTemplate } from './reports/PrimarySchoolTemplate';
 import { NurseryColorfulTemplate } from './reports/NurseryColorfulTemplate';
 import { ClassicProfessionalTemplate } from './reports/ClassicProfessionalTemplate';
+import { AnnualCumulativeTemplate } from './reports/AnnualCumulativeTemplate';
 import ExecutiveReportingCockpit from './ExecutiveReportingCockpit';
 import StudentMasterConsole from './superadmin/modules/StudentMasterConsole';
 import CurriculumArchitect from './superadmin/modules/CurriculumArchitect';
@@ -8522,6 +8523,7 @@ export default function PortalDashboard({
                         <option value="PRIMARY">Primary School Theme</option>
                         <option value="NURSERY">Nursery Colorful</option>
                         <option value="CLASSIC">Classic Professional</option>
+                        <option value="ANNUAL">Annual Cumulative</option>
                       </select>
 
                       <button
@@ -8547,6 +8549,7 @@ export default function PortalDashboard({
                             case 'PRIMARY': return <PrimarySchoolTemplate data={standardReport} />;
                             case 'NURSERY': return <NurseryColorfulTemplate data={standardReport} />;
                             case 'CLASSIC': return <ClassicProfessionalTemplate data={standardReport} />;
+                            case 'ANNUAL': return <AnnualCumulativeTemplate data={standardReport} />;
                             default: return <EliteModernTemplate data={standardReport} />;
                           }
                         })()}

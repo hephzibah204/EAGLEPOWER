@@ -25,6 +25,7 @@ import { AlQalamClassicTemplate } from './AlQalamClassicTemplate';
 import { ClassicProfessionalTemplate } from './ClassicProfessionalTemplate';
 import { PrimarySchoolTemplate } from './PrimarySchoolTemplate';
 import { NurseryColorfulTemplate } from './NurseryColorfulTemplate';
+import { AnnualCumulativeTemplate } from './AnnualCumulativeTemplate';
 import ShareReportModal from './ShareReportModal';
 import { getApiBase, getSessionToken, apiFetch as fetch } from '../../config/api';
 
@@ -420,6 +421,8 @@ export default function BroadsheetView({ token: propToken, _token, userRole = 'a
         return <NurseryColorfulTemplate data={data} />;
       case 'CLASSIC':
         return <ClassicProfessionalTemplate data={data} />;
+      case 'ANNUAL':
+        return <AnnualCumulativeTemplate data={data} />;
       default:
         return <EliteModernTemplate data={data} />;
     }
@@ -462,6 +465,7 @@ export default function BroadsheetView({ token: propToken, _token, userRole = 'a
                 <option value="PRIMARY">Primary School Theme</option>
                 <option value="NURSERY">Nursery Colorful</option>
                 <option value="CLASSIC">Classic Professional</option>
+                <option value="ANNUAL">Annual Cumulative</option>
               </select>
             </div>
 
@@ -541,6 +545,7 @@ export default function BroadsheetView({ token: propToken, _token, userRole = 'a
                 <option value="PRIMARY">Primary School Theme</option>
                 <option value="NURSERY">Nursery Colorful</option>
                 <option value="CLASSIC">Classic Professional</option>
+                <option value="ANNUAL">Annual Cumulative</option>
               </select>
             </div>
 
@@ -690,6 +695,7 @@ export default function BroadsheetView({ token: propToken, _token, userRole = 'a
                 <option value="PRIMARY">Primary School Theme</option>
                 <option value="NURSERY">Nursery Colorful</option>
                 <option value="CLASSIC">Classic Professional</option>
+                <option value="ANNUAL">Annual Cumulative</option>
               </select>
             </div>
           </div>

@@ -4856,19 +4856,53 @@ async function handleRequest(context, dbData) {
   }
 
   if (path.startsWith('/api/exams/class-reports/')) {
-    const students = (dbData.students || []).slice(0, 10);
-    const reports = students.map(s => ({
-      admissionNo: s.admission_no,
-      studentName: `${s.first_name || ''} ${s.last_name || ''}`.trim(),
-      className: 'JSS 1 Gold',
-      term: 'Second Term',
-      session: '2026/2027',
-      scores: {
-        'Mathematics': { ca1: 8, ca2: 8, exam: 55, total: 71, grade: 'B2', remark: 'Very Good' },
-        'English Language': { ca1: 9, ca2: 9, exam: 60, total: 78, grade: 'A1', remark: 'Distinction' }
-      },
-      summary: { total: 149, average: 74.5, position: '1st', outOf: 10 }
-    }));
+    // Bulk print: one REAL standard_report per pupil in the class, built by
+    // the single-card handler itself (internal sub-request per pupil with
+    // the caller's own credentials), so a printed class set can never drift
+    // from the cards teachers see one by one. (This route previously
+    // returned ten fabricated reports - invented scores, a hardcoded
+    // 'JSS 1 Gold' class and Second Term - for any class id.)
+    const classId = decodeURIComponent(path.split('/')[4] || '').trim();
+    const authUser = resolveTokenUser(dbData, extractPortalToken(request));
+    if (!authUser) {
+      return jsonResponse({ success: false, message: 'Authentication required.' }, 401);
+    }
+    if (authUser.role === 'student' || authUser.role === 'parent') {
+      return jsonResponse({ success: false, message: 'Class report printing is a staff function.' }, 403);
+    }
+    const classesMerged = mergeStoredRecords(dbData.classes || [], await loadStoreMap(env, 'classes_store'));
+    const rcClass = classesMerged.find(c => String(c.id) === String(classId)) || null;
+    if (!rcClass) {
+      return jsonResponse({ success: false, message: `Class ${classId} not found.` }, 404);
+    }
+    if (authUser.role === 'teacher' && !isClassFormTeacher(findStaffForUser(dbData, authUser), rcClass)) {
+      return jsonResponse({ success: false, message: 'Access denied: bulk printing is limited to your assigned class.' }, 403);
+    }
+    const rcSession = url.searchParams.get('session') || dbData.system?.current_session || '2026/2027';
+    const rcTerm = url.searchParams.get('term') || dbData.system?.current_term || 'First Term';
+    const pupils = (dbData.students || [])
+      .filter(s => String(s.class_id) === String(classId) && Number(s.is_active ?? 1) !== 0)
+      .sort((a, b) => `${a.first_name} ${a.last_name}`.localeCompare(`${b.first_name} ${b.last_name}`));
+    const reports = [];
+    for (const pupil of pupils) {
+      const subUrl = new URL(request.url);
+      subUrl.pathname = `/api/exams/report-card/${encodeURIComponent(pupil.admission_no || pupil.id)}`;
+      subUrl.search = `?session=${encodeURIComponent(rcSession)}&term=${encodeURIComponent(rcTerm)}`;
+      const subRequest = new Request(subUrl.toString(), { method: 'GET', headers: request.headers });
+      try {
+        const subRes = await handleRequest({ request: subRequest, params, env }, dbData);
+        if (subRes.status === 200) {
+          const body = await subRes.json();
+          if (body.success && body.standard_report) reports.push(body.standard_report);
+        }
+      } catch { /* a pupil whose card cannot be built is skipped, never invented */ }
+    }
+    if (reports.length === 0) {
+      return jsonResponse({
+        success: false,
+        message: `No report cards with results for ${rcClass.name} in ${rcSession} (${rcTerm}) yet.`
+      });
+    }
     return jsonResponse({ success: true, data: reports, count: reports.length });
   }
 

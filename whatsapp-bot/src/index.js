@@ -28,6 +28,13 @@ import {
 } from "./smsService.js";
 import { getWeeklyReportText } from "./productionReport.js";
 import {
+  initUsageMeter,
+  recordOutboundMessage,
+  getUsage,
+  resetUsageCycle,
+  usageReportLine,
+} from "./usageMeter.js";
+import {
   startAttendanceReminderScheduler,
   runAttendanceReminder,
   fetchReminderData,
@@ -112,6 +119,26 @@ async function startBot() {
     retryRequestDelayMs: 250,
   });
   activeSocket = sock;
+
+  // WhatsApp usage meter: every outbound message is counted at ₦10.
+  // Alerts go through the raw (unwrapped) sender so they are not counted;
+  // every other send on this socket counts, whoever triggers it
+  // (chat replies, reminders, weekly reports, OTP).
+  const rawSendMessage = sock.sendMessage.bind(sock);
+  initUsageMeter(async (text) => {
+    for (const leader of LEADERSHIP_RECIPIENTS) {
+      try {
+        await rawSendMessage(`${leader.phone}@s.whatsapp.net`, { text });
+      } catch (e) {
+        console.warn("[Usage Meter] Alert send failed:", e.message);
+      }
+    }
+  });
+  sock.sendMessage = async (...args) => {
+    const result = await rawSendMessage(...args);
+    recordOutboundMessage();
+    return result;
+  };
 
   // Connection handling
   sock.ev.on("connection.update", async (update) => {
@@ -1109,6 +1136,29 @@ https://eaglepower.pages.dev/portal/login?phone=${encodeURIComponent(intlPhone)}
     return;
   }
 
+  // WhatsApp usage meter: read the current cycle, or close it after the
+  // developer confirms payment. Same service-key auth as fee reminders.
+  if (url.pathname === '/message-usage' && req.method === 'GET') {
+    const key = process.env.WHATSAPP_SERVICE_KEY;
+    if (!key || key.length < 32 || req.headers.authorization !== 'Bearer ' + key) { res.writeHead(403); res.end(); return; }
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify(getUsage()));
+    return;
+  }
+  if (url.pathname === '/message-usage/reset' && req.method === 'POST') {
+    const key = process.env.WHATSAPP_SERVICE_KEY;
+    if (!key || key.length < 32 || req.headers.authorization !== 'Bearer ' + key) { res.writeHead(403); res.end(); return; }
+    let raw = '';
+    req.on('data', chunk => { raw += chunk; });
+    req.on('end', () => {
+      let note = '';
+      try { note = JSON.parse(raw || '{}').note || ''; } catch (_) {}
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(resetUsageCycle(note)));
+    });
+    return;
+  }
+
   res.writeHead(404, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify({ error: 'Not Found' }));
 });
@@ -1133,7 +1183,7 @@ export async function dispatchWeeklyReport(targetPhone = null, period = null) {
     const intlPhone = clean.startsWith('0') ? '234' + clean.slice(1) : (clean.startsWith('234') ? clean : '234' + clean);
     const targetJid = `${intlPhone}@s.whatsapp.net`;
     const leader = LEADERSHIP_RECIPIENTS.find(l => l.phone === intlPhone || l.phone.slice(-10) === clean.slice(-10));
-    const reportText = await getWeeklyReportText(leader?.name, leader?.role, period);
+    const reportText = (await getWeeklyReportText(leader?.name, leader?.role, period)) + usageReportLine();
 
     console.log(`[Weekly Report] Dispatching Executive Weekly Report to ${targetJid}...`);
     try {
@@ -1150,7 +1200,7 @@ export async function dispatchWeeklyReport(targetPhone = null, period = null) {
   const results = [];
   for (const leader of LEADERSHIP_RECIPIENTS) {
     const targetJid = `${leader.phone}@s.whatsapp.net`;
-    const reportText = await getWeeklyReportText(leader.name, leader.role, period);
+    const reportText = (await getWeeklyReportText(leader.name, leader.role, period)) + usageReportLine();
     console.log(`[Weekly Report] Dispatching Executive Weekly Report to ${leader.name} (${targetJid})...`);
     try {
       await activeSocket.sendMessage(targetJid, { text: reportText });

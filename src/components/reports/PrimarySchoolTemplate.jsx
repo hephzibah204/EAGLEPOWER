@@ -2,12 +2,26 @@ import React from 'react';
 
 export const PrimarySchoolTemplate = ({ data }) => {
   if (!data) return null;
-  const { school = {}, student = {}, scores = {}, extras = {} } = data;
+  const { school = {}, student = {}, scores = {}, extras = {}, grades = [] } = data;
 
   const subjectKeys = Object.keys(scores);
   const totalScoreObtained = subjectKeys.reduce((acc, sub) => acc + (scores[sub]?.total || 0), 0);
   const totalObtainable = subjectKeys.length * 100;
   const percentage = totalObtainable > 0 ? Number(((totalScoreObtained / totalObtainable) * 100).toFixed(1)) : 0;
+  // Ratings shown are only those a teacher actually entered; the
+  // aggregate verdict comes from the division's own grading scale.
+  const traitDisplay = (key) => {
+    const raw = (extras?.traits && extras.traits[key] !== undefined && extras.traits[key] !== null)
+      ? extras.traits[key]
+      : (extras?.psychomotor && extras.psychomotor[key] !== undefined && extras.psychomotor[key] !== null)
+        ? extras.psychomotor[key]
+        : null;
+    if (raw === null) return '—';
+    const n = Number(raw);
+    return Number.isFinite(n) ? `${n} / 5` : '—';
+  };
+  const avgBand = (grades || []).find(g => Math.round(percentage) >= g.min && Math.round(percentage) <= g.max);
+  const avgRemark = avgBand ? avgBand.remark : '—';
 
   const attendanceObj = extras?.attendance || {};
 
@@ -110,7 +124,7 @@ export const PrimarySchoolTemplate = ({ data }) => {
               <td className="px-2 py-2 text-center text-sky-900 font-black">{totalScoreObtained} / {totalObtainable}</td>
               <td className="px-2 py-2 text-center text-amber-600 font-black">{percentage}%</td>
               <td className="px-3 py-2 text-right text-emerald-700 uppercase font-black text-[10px]">
-                {percentage >= 75 ? 'Excellent' : 'Good Progress'}
+                {avgRemark}
               </td>
             </tr>
           </tbody>
@@ -124,10 +138,10 @@ export const PrimarySchoolTemplate = ({ data }) => {
             <span className="w-2 h-2 rounded-full bg-sky-500" /> Pupil Habits & Conduct
           </h3>
           <div className="grid grid-cols-2 gap-2 text-[10px] font-bold">
-            <div className="flex justify-between border-b border-sky-100 pb-1"><span>Politeness & Manners:</span> <b className="text-sky-700">5 / 5</b></div>
-            <div className="flex justify-between border-b border-sky-100 pb-1"><span>Neatness & Uniform:</span> <b className="text-sky-700">5 / 5</b></div>
-            <div className="flex justify-between border-b border-sky-100 pb-1"><span>Punctuality:</span> <b className="text-sky-700">4 / 5</b></div>
-            <div className="flex justify-between border-b border-sky-100 pb-1"><span>Class Participation:</span> <b className="text-sky-700">5 / 5</b></div>
+            <div className="flex justify-between border-b border-sky-100 pb-1"><span>Politeness & Manners:</span> <b className="text-sky-700">{traitDisplay('politeness')}</b></div>
+            <div className="flex justify-between border-b border-sky-100 pb-1"><span>Neatness & Uniform:</span> <b className="text-sky-700">{traitDisplay('neatness')}</b></div>
+            <div className="flex justify-between border-b border-sky-100 pb-1"><span>Punctuality:</span> <b className="text-sky-700">{traitDisplay('punctuality')}</b></div>
+            <div className="flex justify-between border-b border-sky-100 pb-1"><span>Attentiveness:</span> <b className="text-sky-700">{traitDisplay('attentiveness')}</b></div>
           </div>
           <div className="pt-1 text-[10px] text-slate-600 italic">
             <b>Teacher's Note:</b> "{extras?.comments?.teacher || '—'}"

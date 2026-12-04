@@ -2,11 +2,13 @@ import React from 'react';
 
 export const ClassicProfessionalTemplate = ({ data }) => {
   if (!data) return null;
-  const { school = {}, student = {}, scores = {}, extras = {} } = data;
+  const { school = {}, student = {}, scores = {}, extras = {}, grades = [] } = data;
   const subjectKeys = Object.keys(scores);
   const totalScoreObtained = subjectKeys.reduce((acc, sub) => acc + (scores[sub]?.total || 0), 0);
   const totalObtainable = subjectKeys.length * 100;
   const percentage = totalObtainable > 0 ? Number(((totalScoreObtained / totalObtainable) * 100).toFixed(1)) : 0;
+  const avgBand = (grades || []).find(g => Math.round(percentage) >= g.min && Math.round(percentage) <= g.max);
+  const avgRemark = avgBand ? avgBand.remark : '—';
 
   return (
     <div className="bg-white w-[21cm] min-h-[29.7cm] p-[0.8cm] font-serif text-black border-[10px] border-double border-slate-900 mx-auto overflow-hidden print:m-0 print:border-[8px] print:shadow-none relative">
@@ -91,7 +93,7 @@ export const ClassicProfessionalTemplate = ({ data }) => {
                 <td colSpan={3} className="border border-black"></td>
                 <td className="border border-black px-1 py-1 text-center font-black">{totalScoreObtained}</td>
                 <td className="border border-black px-1 py-1 text-center">{percentage}%</td>
-                <td className="border border-black px-2 py-1 uppercase">{percentage >= 75 ? 'Distinction' : 'Passed'}</td>
+                <td className="border border-black px-2 py-1 uppercase">{avgRemark}</td>
               </tr>
             </tbody>
           </table>

@@ -2,12 +2,14 @@ import React from 'react';
 
 export const CherithClassicTemplate = ({ data }) => {
   if (!data) return null;
-  const { school = {}, student = {}, scores = {}, extras = {} } = data;
+  const { school = {}, student = {}, scores = {}, extras = {}, grades = [] } = data;
 
   const subjectKeys = Object.keys(scores);
   const totalScoreObtained = subjectKeys.reduce((acc, sub) => acc + (scores[sub]?.total || 0), 0);
   const totalObtainable = subjectKeys.length * 100;
   const percentage = totalObtainable > 0 ? Number(((totalScoreObtained / totalObtainable) * 100).toFixed(1)) : 0;
+  const avgBand = (grades || []).find(g => Math.round(percentage) >= g.min && Math.round(percentage) <= g.max);
+  const avgRemark = avgBand ? avgBand.remark : '—';
 
   const isPrimary = (student.className || '').toLowerCase().includes('pri') || 
                     (student.className || '').toLowerCase().includes('basic') || 
@@ -186,7 +188,7 @@ export const CherithClassicTemplate = ({ data }) => {
                 <td colSpan={2}></td>
                 <td className="text-center text-amber-600">{percentage}%</td>
                 <td colSpan={2} className="text-center text-emerald-700 font-extrabold uppercase">
-                  {percentage >= 75 ? 'Distinction' : 'Passed'}
+                  {avgRemark}
                 </td>
               </tr>
             </tbody>

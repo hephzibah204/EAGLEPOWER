@@ -8,6 +8,20 @@ export const EliteModernTemplate = ({ data }) => {
   const totalScoreObtained = subjectKeys.reduce((acc, sub) => acc + (scores[sub]?.total || 0), 0);
   const totalObtainable = subjectKeys.length * 100;
   const percentage = totalObtainable > 0 ? Number(((totalScoreObtained / totalObtainable) * 100).toFixed(1)) : 0;
+  // Ratings shown are only those a teacher actually entered; the
+  // aggregate verdict comes from the division's own grading scale.
+  const traitDisplay = (key) => {
+    const raw = (extras?.traits && extras.traits[key] !== undefined && extras.traits[key] !== null)
+      ? extras.traits[key]
+      : (extras?.psychomotor && extras.psychomotor[key] !== undefined && extras.psychomotor[key] !== null)
+        ? extras.psychomotor[key]
+        : null;
+    if (raw === null) return '—';
+    const n = Number(raw);
+    return Number.isFinite(n) ? `${n} / 5` : '—';
+  };
+  const avgBand = (grades || []).find(g => Math.round(percentage) >= g.min && Math.round(percentage) <= g.max);
+  const avgRemark = avgBand ? avgBand.remark : '—';
 
   const isPrimary = (student.className || '').toLowerCase().includes('pri') || 
                     (student.className || '').toLowerCase().includes('basic') || 
@@ -132,7 +146,7 @@ export const EliteModernTemplate = ({ data }) => {
               <td className="px-3 py-2 text-center text-indigo-800 text-sm font-black">{totalScoreObtained} / {totalObtainable}</td>
               <td className="px-3 py-2 text-center text-amber-600 font-black">{percentage}%</td>
               <td className="px-5 py-2 text-right text-emerald-600 uppercase text-[10px] font-bold">
-                {percentage >= 75 ? 'Distinction' : percentage >= 50 ? 'Credit / Pass' : 'Academic Warning'}
+                {avgRemark}
               </td>
             </tr>
           </tbody>
@@ -185,9 +199,9 @@ export const EliteModernTemplate = ({ data }) => {
             Grading Scale & Behavioral Evaluation
           </h3>
           <div className="grid grid-cols-3 gap-1.5 mb-3 text-[9px]">
-            <div className="p-1.5 bg-slate-50 rounded-lg text-center"><span className="text-slate-400 block text-[8px]">Punctuality</span><b className="text-indigo-700">5 / 5</b></div>
-            <div className="p-1.5 bg-slate-50 rounded-lg text-center"><span className="text-slate-400 block text-[8px]">Neatness</span><b className="text-indigo-700">5 / 5</b></div>
-            <div className="p-1.5 bg-slate-50 rounded-lg text-center"><span className="text-slate-400 block text-[8px]">Politeness</span><b className="text-indigo-700">4 / 5</b></div>
+            <div className="p-1.5 bg-slate-50 rounded-lg text-center"><span className="text-slate-400 block text-[8px]">Punctuality</span><b className="text-indigo-700">{traitDisplay('punctuality')}</b></div>
+            <div className="p-1.5 bg-slate-50 rounded-lg text-center"><span className="text-slate-400 block text-[8px]">Neatness</span><b className="text-indigo-700">{traitDisplay('neatness')}</b></div>
+            <div className="p-1.5 bg-slate-50 rounded-lg text-center"><span className="text-slate-400 block text-[8px]">Politeness</span><b className="text-indigo-700">{traitDisplay('politeness')}</b></div>
           </div>
           <div className="grid grid-cols-2 gap-1 text-[9px]">
             {(grades || []).slice(0, 6).map((g) => (

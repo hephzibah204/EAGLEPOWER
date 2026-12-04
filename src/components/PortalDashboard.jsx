@@ -741,14 +741,20 @@ export default function PortalDashboard({
 
   const handleOpenCommentModal = (student) => {
     setCommentTargetStudent(student);
-    setTeacherCommentText(student.teacher_comment || 'An exemplary scholar with consistent academic dedication.');
-    setPrincipalCommentText(student.principal_comment || 'Remarkable progress. Keep soaring high.');
+    // Pre-fill with what this pupil's card actually carries today (their
+    // saved remarks, or the generated fallback the card prints) so the
+    // teacher reviews real text - never a canned sentence that would be
+    // saved under the teacher's name for every pupil.
+    const loadedCard = (studentReportCard && String(studentReportCard.student?.id) === String(student.id)) ? studentReportCard : null;
+    setTeacherCommentText(student.teacher_comment || loadedCard?.evaluations?.teacher_remark || '');
+    setPrincipalCommentText(student.principal_comment || loadedCard?.evaluations?.principal_remark || '');
     setCommentTraits({
       attentiveness: 5,
       neatness: 5,
       politeness: 5,
       punctuality: 5,
-      honesty: 5
+      honesty: 5,
+      ...((loadedCard?.evaluations?.affective_traits) || {})
     });
     setCommentSuccessMsg('');
     setIsCommentModalOpen(true);

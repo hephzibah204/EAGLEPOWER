@@ -2,12 +2,26 @@ import React from 'react';
 
 export const AlQalamClassicTemplate = ({ data }) => {
   if (!data) return null;
-  const { school = {}, student = {}, scores = {}, extras = {} } = data;
+  const { school = {}, student = {}, scores = {}, extras = {}, grades = [] } = data;
 
   const subjectKeys = Object.keys(scores);
   const totalScoreObtained = subjectKeys.reduce((acc, sub) => acc + (scores[sub]?.total || 0), 0);
   const totalObtainable = subjectKeys.length * 100;
   const percentage = totalObtainable > 0 ? Number(((totalScoreObtained / totalObtainable) * 100).toFixed(1)) : 0;
+  // Ratings shown are only those a teacher actually entered; the
+  // aggregate verdict comes from the division's own grading scale.
+  const traitDisplay = (key) => {
+    const raw = (extras?.traits && extras.traits[key] !== undefined && extras.traits[key] !== null)
+      ? extras.traits[key]
+      : (extras?.psychomotor && extras.psychomotor[key] !== undefined && extras.psychomotor[key] !== null)
+        ? extras.psychomotor[key]
+        : null;
+    if (raw === null) return '—';
+    const n = Number(raw);
+    return Number.isFinite(n) ? `${n} / 5` : '—';
+  };
+  const avgBand = (grades || []).find(g => Math.round(percentage) >= g.min && Math.round(percentage) <= g.max);
+  const avgRemark = avgBand ? avgBand.remark : '—';
 
   const isPrimary = (student.className || '').toLowerCase().includes('pri') || 
                     (student.className || '').toLowerCase().includes('basic') || 
@@ -132,7 +146,7 @@ export const AlQalamClassicTemplate = ({ data }) => {
               <td colSpan={3} className="text-center text-[7.5px] text-emerald-700">{subjectKeys.length} Subjects Offered</td>
               <td className="text-center font-black text-emerald-900">{totalScoreObtained} / {totalObtainable}</td>
               <td className="text-center text-amber-700 font-black">{percentage}%</td>
-              <td className="text-right text-emerald-800 uppercase font-black text-[7.5px]">{percentage >= 75 ? 'Distinction' : 'Passed'}</td>
+              <td className="text-right text-emerald-800 uppercase font-black text-[7.5px]">{avgRemark}</td>
             </tr>
           </tbody>
         </table>
@@ -148,7 +162,7 @@ export const AlQalamClassicTemplate = ({ data }) => {
             {moralTraits.map(t => (
               <div key={t.key} className="flex justify-between py-0.5">
                 <span className="font-bold text-slate-700">{t.name}</span>
-                <span className="font-black text-emerald-800">5 / 5 (Excellent)</span>
+                <span className="font-black text-emerald-800">{traitDisplay(t.key)}</span>
               </div>
             ))}
           </div>

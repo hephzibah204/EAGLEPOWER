@@ -1,0 +1,207 @@
+// Shared helpers for the report-card templates.
+//
+// The six designs are faithful ports of the Dossier (skoolfin-web)
+// templates - the polished originals these EaglePower copies descended
+// from. This module carries the grading helpers they import (ported from
+// Dossier's lib/grading + lib/score-components) and the adapter that maps
+// EaglePower's standard_report payload onto the Dossier ReportData shape,
+// so the ported templates run near-verbatim.
+
+export function cn(...parts) {
+  return parts.filter(Boolean).join(' ');
+}
+
+export function parseScoreComponent(v) {
+  if (v === null || v === undefined) return null;
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+  if (typeof v === 'string') {
+    const t = v.trim();
+    if (t === '') return null;
+    const n = Number(t);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+export function caComponentIds(score) {
+  if (Array.isArray(score?._caComponentIds)) {
+    return [...new Set(score._caComponentIds.filter(id =>
+      typeof id === 'string' && id.length > 0 && !['exam', 'total', 'grade', 'remark', '_caComponentIds'].includes(id)
+    ))];
+  }
+  return [...new Set(['ca1', 'ca2', ...Object.keys(score || {}).filter(id => /^ca\d+$/.test(id))])];
+}
+
+// A subject's total: the sum of the components actually present. When NO
+// component is present, fall back to a stored finite total. Otherwise null.
+export function subjectTotal(score) {
+  if (!score || typeof score !== 'object') return null;
+  const parts = [...caComponentIds(score).map(id => score[id]), score.exam].map(parseScoreComponent);
+  if (parts.some(p => p !== null)) {
+    return parts.reduce((sum, p) => sum + (p ?? 0), 0);
+  }
+  return parseScoreComponent(score.total);
+}
+
+export function termOrdinal(termName) {
+  if (termName === null || termName === undefined) return null;
+  const s = String(termName).toLowerCase();
+  if (!s.trim()) return null;
+  if (/\bfirst\b/.test(s) || /\b1st\b/.test(s) || /(?:^|[^0-9])1(?:st)?(?:[^0-9]|$)/.test(s)) return 1;
+  if (/\bsecond\b/.test(s) || /\b2nd\b/.test(s) || /(?:^|[^0-9])2(?:nd)?(?:[^0-9]|$)/.test(s)) return 2;
+  if (/\bthird\b/.test(s) || /\b3rd\b/.test(s) || /(?:^|[^0-9])3(?:rd)?(?:[^0-9]|$)/.test(s)) return 3;
+  return null;
+}
+
+export function isFinalTerm(termName) {
+  return termOrdinal(termName) === 3;
+}
+
+const CLASS_STAGES = [
+  { keys: ['CRECHE', 'PRE NURSERY', 'PRE-NURSERY', 'TODDLER', 'PLAYGROUP'], label: 'Creche', max: null },
+  { keys: ['KG', 'KINDERGARTEN'], label: 'KG', max: 2 },
+  { keys: ['NURSERY', 'NUR'], label: 'Nursery', max: 2 },
+  { keys: ['PRIMARY', 'BASIC', 'PRY'], label: 'Primary', max: 6 },
+  { keys: ['JSS', 'JS', 'JUNIOR SECONDARY'], label: 'JSS', max: 3 },
+  { keys: ['SS', 'SSS', 'SENIOR SECONDARY'], label: 'SS', max: 3 },
+];
+
+function parseClassName(className) {
+  if (!className) return null;
+  const clean = String(className).trim().replace(/\s+/g, ' ');
+  if (!clean) return null;
+  const withNum = clean.match(/^([A-Za-z][A-Za-z\- ]*?)\s*(\d+)\s*([A-Za-z])?$/);
+  const bare = withNum ? null : clean.match(/^([A-Za-z][A-Za-z\- ]+)$/);
+  const m = withNum || bare;
+  if (!m) return null;
+  const word = (m[1] || '').trim().toUpperCase();
+  const stageIdx = CLASS_STAGES.findIndex(s => s.keys.some(k => word === k || word.startsWith(k + ' ')));
+  if (stageIdx < 0) return null;
+  return {
+    stageIdx,
+    stageWord: (m[1] || '').trim().split(' ')[0],
+    num: withNum ? parseInt(withNum[2], 10) : null,
+    arm: withNum && withNum[3] ? withNum[3].toUpperCase() : '',
+  };
+}
+
+export function nextClassLabel(className) {
+  const p = parseClassName(className);
+  if (!p) return null;
+  const stage = CLASS_STAGES[p.stageIdx];
+  const withArm = (label) => (p.arm ? `${label} ${p.arm}` : label);
+  if (stage.max === null) return withArm('Nursery 1');
+  const num = p.num ?? 1;
+  if (num < stage.max) return withArm(`${p.stageWord} ${num + 1}`);
+  if (p.stageIdx >= CLASS_STAGES.length - 1) return null;
+  const nextStage = CLASS_STAGES[p.stageIdx + 1];
+  if (nextStage.max === null) return null;
+  return withArm(`${nextStage.label} 1`);
+}
+
+export function isGraduatingClass(className) {
+  const p = parseClassName(className);
+  if (!p) return false;
+  const stage = CLASS_STAGES[p.stageIdx];
+  return p.stageIdx === CLASS_STAGES.length - 1 && stage.max !== null && (p.num ?? 0) >= stage.max;
+}
+
+// Compose the promotion verdict text for a card. A bare verdict gains its
+// target class ("PROMOTED TO Primary 3") or becomes "GRADUATED" for SS 3.
+// A school's own fuller saved text and any repeat verdict pass through.
+export function promotionDisplayText(raw, className) {
+  if (!raw) return undefined;
+  const t = String(raw).trim();
+  if (!t) return undefined;
+  if (/repeat|retain|not\s+promot|resit/i.test(t)) return t;
+  const bare = /^promoted(\s+on\s+trial)?(\s+to\s+(the\s+)?next\s+class)?$/i.test(t);
+  if (!bare) return t;
+  const next = nextClassLabel(className);
+  if (next) return /on\s+trial/i.test(t) ? `PROMOTED ON TRIAL TO ${next}` : `PROMOTED TO ${next}`;
+  if (isGraduatingClass(className)) return 'GRADUATED';
+  return /on\s+trial/i.test(t) ? 'PROMOTED ON TRIAL' : 'PROMOTED TO NEXT CLASS';
+}
+
+export function ordinal(num) {
+  const n = Number(num);
+  if (!Number.isFinite(n)) return String(num ?? '');
+  const s = ['th', 'st', 'nd', 'rd'];
+  const v = n % 100;
+  return n + (s[(v - 20) % 10] || s[v] || s[0]);
+}
+
+function schemeForDivision(division) {
+  const div = (division || '').toLowerCase();
+  const primary = div.includes('primary') || div.includes('basic') || div.includes('nursery') || div.includes('creche') || div.includes('eyfs');
+  return primary
+    ? { ca1Max: 20, ca2Max: 20, examMax: 60 }
+    : { ca1Max: 15, ca2Max: 15, examMax: 70 };
+}
+
+// Map EaglePower's standard_report payload onto the Dossier ReportData
+// shape the ported templates consume. Only real payload values are mapped;
+// anything the payload does not carry stays undefined and the templates
+// render their own honest blank for it.
+export function toDossierReport(data) {
+  if (!data) return data;
+  const school = data.school || {};
+  const student = data.student || {};
+  const extrasIn = data.extras || {};
+  const scheme = schemeForDivision(student.division || student.className);
+
+  const scores = {};
+  for (const [name, s] of Object.entries(data.scores || {})) {
+    const entry = { ...s };
+    // Secondary totals include the project score; tell subjectTotal to
+    // sum it so a ported template's computed total matches the card total.
+    if (entry.project !== null && entry.project !== undefined) {
+      entry._caComponentIds = ['ca1', 'ca2', 'project'];
+    }
+    // Some marks were entered as one combined CA figure with no component
+    // split (ca1/ca2 empty, exam untouched at 0). The stored total is the
+    // truth there; when the components cannot reproduce it, force
+    // subjectTotal onto its stored-total fallback instead of printing 0.
+    const components = [entry.ca1, entry.ca2, entry.project, entry.exam];
+    const compSum = components.reduce((a, v) => a + (typeof v === 'number' ? v : 0), 0);
+    if (components.some(v => v !== null && v !== undefined)
+      && entry.total !== null && entry.total !== undefined && compSum !== entry.total) {
+      entry._caComponentIds = [];
+      entry.exam = null;
+    }
+    scores[name] = entry;
+  }
+  const totals = Object.values(scores).map(s => subjectTotal(s)).filter(t => t !== null);
+  const grandTotal = totals.reduce((a, b) => a + b, 0);
+  const average = totals.length ? Math.round((grandTotal / totals.length) * 10) / 10 : undefined;
+
+  // Promotion is an annual decision: expose the raw verdict only on a
+  // final-term card whose annual record is complete.
+  const annual = data.annual_progression || {};
+  const finalTerm = termOrdinal(school.term) === 3;
+  const promotionStatus = (finalTerm && annual.annual_complete && annual.annual_promotion_status && annual.annual_promotion_status !== 'PROGRESSING')
+    ? annual.annual_promotion_status
+    : undefined;
+
+  return {
+    ...data,
+    school: {
+      ...school,
+      resumptionDate: extrasIn.nextTermBegins || undefined,
+    },
+    student: {
+      ...student,
+      totalStudents: student.classSize ?? student.totalEnrolled,
+      grandTotal: totals.length ? grandTotal : undefined,
+      average,
+      promotionStatus,
+    },
+    scores,
+    extras: {
+      ...extrasIn,
+      ca1Max: scheme.ca1Max,
+      ca2Max: scheme.ca2Max,
+      examMax: scheme.examMax,
+      attendanceSummary: extrasIn.attendance || undefined,
+    },
+  };
+}

@@ -3995,6 +3995,22 @@ async function handleRequest(context, dbData) {
       return null;
     };
 
+    // Per-subject class statistics (highest / lowest / average total) over
+    // every classmate assessed in that subject - the Dossier-designed
+    // templates print High and Avg columns on the card.
+    const subjectStatsOf = (subjectId) => {
+      const totals = [...termMarksByStudent.values()]
+        .map(ms => ms.find(x => String(x.subject_id) === String(subjectId)))
+        .filter(Boolean)
+        .map(m => markTotal(m));
+      if (!totals.length) return { classHighest: null, classLowest: null, classAvg: null };
+      return {
+        classHighest: Math.max(...totals),
+        classLowest: Math.min(...totals),
+        classAvg: Math.round((totals.reduce((a, b) => a + b, 0) / totals.length) * 10) / 10
+      };
+    };
+
     const scale = getScaleForDivision(division);
     const gradedMarks = studentMarks.map(m => {
       const total = markTotal(m);
@@ -4099,6 +4115,7 @@ async function handleRequest(context, dbData) {
     for (const { mark: m, total, grade, remark } of gradedMarks) {
       const sub = subjectOf(m.subject_id);
       const pos = subjectRankOf(m.subject_id);
+      const stats = subjectStatsOf(m.subject_id);
       scoresMap[sub.name] = {
         ca1: m.ca1_score !== undefined && m.ca1_score !== null ? m.ca1_score : null,
         ca2: m.ca2_score !== undefined && m.ca2_score !== null ? m.ca2_score : null,
@@ -4108,7 +4125,10 @@ async function handleRequest(context, dbData) {
         total,
         grade,
         remark,
-        position: pos !== null ? toOrdinal(pos) : '—'
+        position: pos !== null ? toOrdinal(pos) : '—',
+        classHighest: stats.classHighest,
+        classLowest: stats.classLowest,
+        classAvg: stats.classAvg
       };
     }
 

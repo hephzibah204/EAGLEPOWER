@@ -1,39 +1,29 @@
+import { subjectTotal, promotionDisplayText, termOrdinal, cn, toDossierReport } from './shared';
 import React from 'react';
 
+
+
 export const EliteModernTemplate = ({ data }) => {
-  if (!data) return null;
-  const { school = {}, student = {}, scores = {}, extras = {}, grades = [] } = data;
+  data = toDossierReport(data);
+  const { school, student, scores, extras, grades } = data;
+  const showPos = data.showPosition !== false;
+  const isFinalTermCard = termOrdinal(school.term) === 3;
 
-  const subjectKeys = Object.keys(scores);
-  const totalScoreObtained = subjectKeys.reduce((acc, sub) => acc + (scores[sub]?.total || 0), 0);
-  const totalObtainable = subjectKeys.length * 100;
-  const percentage = totalObtainable > 0 ? Number(((totalScoreObtained / totalObtainable) * 100).toFixed(1)) : 0;
-  // Ratings shown are only those a teacher actually entered; the
-  // aggregate verdict comes from the division's own grading scale.
-  const traitDisplay = (key) => {
-    const raw = (extras?.traits && extras.traits[key] !== undefined && extras.traits[key] !== null)
-      ? extras.traits[key]
-      : (extras?.psychomotor && extras.psychomotor[key] !== undefined && extras.psychomotor[key] !== null)
-        ? extras.psychomotor[key]
-        : null;
-    if (raw === null) return '—';
-    const n = Number(raw);
-    return Number.isFinite(n) ? `${n} / 5` : '—';
-  };
-  const avgBand = (grades || []).find(g => Math.round(percentage) >= g.min && Math.round(percentage) <= g.max);
-  const avgRemark = avgBand ? avgBand.remark : '—';
-
-  const isPrimary = (student.className || '').toLowerCase().includes('pri') || 
-                    (student.className || '').toLowerCase().includes('basic') || 
-                    (student.division || '').toLowerCase().includes('primary') ||
-                    (student.division || '').toLowerCase().includes('basic');
-  const ca1Max = isPrimary ? 20 : 15;
-  const ca2Max = isPrimary ? 20 : 15;
-  const examMax = isPrimary ? 60 : 70;
+  const caList = extras?.caComponents && extras.caComponents.length > 0
+    ? extras.caComponents
+    : [
+        { id: 'ca1', name: 'CA 1', max: extras?.ca1Max ?? 20 },
+        { id: 'ca2', name: 'CA 2', max: extras?.ca2Max ?? 20 }
+      ];
 
   return (
-    <div className="bg-[#f8f9ff] w-[21cm] min-h-[29.7cm] p-[1cm] font-sans text-[#0b1c30] mx-auto overflow-hidden print:m-0 print:p-[0.8cm] print:shadow-none print:bg-white relative">
+    <div className="bg-[#f8f9ff] w-[210mm] max-w-[210mm] p-[6mm] box-border font-['Plus_Jakarta_Sans',sans-serif] text-[#0b1c30] mx-auto print:m-0 print:shadow-none print:bg-white relative flex flex-col">
       <style>{`
+        .t-muted { color: #5b6b82; }
+        .t-faint { color: #7c8da6; }
+        .t-faint2 { color: #94a3b8; }
+        .t-accent5 { color: $#c7d2fe; }
+
         @media print {
           @page {
             size: A4 portrait;
@@ -46,193 +36,225 @@ export const EliteModernTemplate = ({ data }) => {
         }
       `}</style>
 
-      {/* Glass Header Card */}
-      <div className="bg-white/80 backdrop-blur-3xl border border-indigo-100/80 rounded-[2rem] p-6 shadow-xl shadow-[#0b1c30]/5 flex items-center justify-between gap-6 mb-5">
-        <div className="flex items-center gap-5">
-          <div className="w-20 h-20 rounded-2xl bg-indigo-50 p-2.5 flex items-center justify-center border border-indigo-100 flex-shrink-0">
-            {school.logoUrl ? (
-              <img src={school.logoUrl} alt="Logo" className="w-full h-full object-contain" />
-            ) : (
-              <div className="text-2xl font-black text-indigo-700">EPS</div>
-            )}
-          </div>
-          <div>
-            <h1 className="text-2xl font-[900] tracking-tight leading-none text-[#0D2342] mb-1">{school.name || 'Eagle Power Schools'}</h1>
-            {school.motto && <p className="text-[11px] font-bold text-amber-600 italic mb-1 uppercase tracking-wider">{school.motto}</p>}
-            <p className="text-[10px] font-medium text-slate-500 max-w-sm leading-relaxed">{school.address}</p>
-            {school.contact && <p className="text-[9px] font-semibold text-slate-400 mt-0.5">{school.contact} • {school.email}</p>}
-          </div>
-        </div>
-        <div className="text-right flex-shrink-0">
-          <div className="inline-block px-4 py-1 rounded-full bg-gradient-to-r from-indigo-700 to-blue-800 text-white text-[9px] font-black tracking-[0.2em] uppercase mb-2 shadow-sm">
-            Official E-Report Card
-          </div>
-          <div className="text-lg font-[900] text-slate-800 tracking-tight leading-none mb-1">{school.term}</div>
-          <div className="text-[11px] font-bold text-slate-500">{school.session} Academic Session</div>
-        </div>
-      </div>
-
-      {/* Student Profile Card */}
-      <div className="bg-white/80 backdrop-blur-3xl border border-indigo-100/80 rounded-[1.75rem] p-5 shadow-lg shadow-[#0b1c30]/5 flex items-center gap-6 mb-5">
-        <div className="w-16 h-16 rounded-xl bg-indigo-50 border-2 border-white overflow-hidden shadow-inner flex-shrink-0 flex items-center justify-center">
-          {student.photoUrl ? (
-            <img src={student.photoUrl} alt="Student" className="w-full h-full object-cover" />
-          ) : (
-            <div className="text-indigo-600 font-extrabold text-2xl uppercase">
-              {student.name ? student.name.charAt(0) : 'S'}
+      <div className="flex flex-col">
+        <div>
+          {/* Glass Header Card */}
+          <div className="bg-white/95 border border-white/60 rounded-2xl p-3 shadow-md shadow-[#0b1c30]/5 flex items-center justify-between gap-3 mb-2">
+            <div className="flex items-center gap-3">
+              <div className="w-12 h-12 rounded-xl bg-indigo-50 p-1.5 flex items-center justify-center border border-indigo-100/50 shrink-0">
+                {school.logoUrl ? (
+                  <img src={school.logoUrl} alt="Logo" className="w-full h-full object-contain" />
+                ) : (
+                  <div className="text-lg font-black text-indigo-600">{school.name.split(/\s+/).slice(0, 2).map(w => w.charAt(0)).join('').toUpperCase()}</div>
+                )}
+              </div>
+              <div>
+                <h1 className="text-lg font-[900] tracking-tight leading-none text-slate-900 mb-0.5">{school.name}</h1>
+                {school.motto && <p className="text-[9px] font-bold text-indigo-600 italic tracking-wider uppercase">{school.motto}</p>}
+                <p className="text-[8px] font-medium t-faint leading-tight">{school.address}</p>
+              </div>
             </div>
-          )}
-        </div>
-        <div className="grid grid-cols-4 gap-4 flex-grow">
-          <div>
-            <div className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-0.5">Full Name</div>
-            <div className="text-sm font-extrabold text-[#0D2342] truncate">{student.name}</div>
-          </div>
-          <div>
-            <div className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-0.5">Admission No</div>
-            <div className="text-sm font-extrabold text-indigo-700">{student.admissionNo}</div>
-          </div>
-          <div>
-            <div className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-0.5">Class / Level</div>
-            <div className="text-sm font-extrabold text-amber-600">{student.className}</div>
-          </div>
-          <div>
-            <div className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-0.5">Class Position</div>
-            <div className="text-sm font-black text-emerald-600">{student.position || '1st'} <span className="text-[10px] text-slate-400 font-normal">of {student.classSize || 1}</span></div>
-          </div>
-        </div>
-      </div>
-
-      {/* Scores Table Card */}
-      <div className="bg-white rounded-[1.75rem] border border-indigo-100 overflow-hidden shadow-lg shadow-[#0b1c30]/5 mb-5">
-        <table className="w-full text-left border-collapse">
-          <thead>
-            <tr className="bg-[#0D2342] text-white">
-              <th className="px-5 py-2.5 text-[9px] font-extrabold uppercase tracking-widest">Subject</th>
-              <th className="px-3 py-2.5 text-center text-[9px] font-extrabold uppercase tracking-widest">CA 1 ({ca1Max})</th>
-              <th className="px-3 py-2.5 text-center text-[9px] font-extrabold uppercase tracking-widest">CA 2 ({ca2Max})</th>
-              <th className="px-3 py-2.5 text-center text-[9px] font-extrabold uppercase tracking-widest">Exam ({examMax})</th>
-              <th className="px-3 py-2.5 text-center text-[9px] font-extrabold uppercase tracking-widest">Total (100)</th>
-              <th className="px-3 py-2.5 text-center text-[9px] font-extrabold uppercase tracking-widest">Grade</th>
-              <th className="px-5 py-2.5 text-right text-[9px] font-extrabold uppercase tracking-widest">Remark</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100 text-xs">
-            {subjectKeys.map((subject) => {
-              const score = scores[subject] || {};
-              return (
-                <tr key={subject} className="hover:bg-indigo-50/20 transition-colors">
-                  <td className="px-5 py-2 font-extrabold text-[#0D2342]">{subject}</td>
-                  <td className="px-3 py-2 text-center font-bold text-slate-600">{score.ca1 ?? '-'}</td>
-                  <td className="px-3 py-2 text-center font-bold text-slate-600">{score.ca2 ?? '-'}</td>
-                  <td className="px-3 py-2 text-center font-bold text-slate-600">{score.exam ?? '-'}</td>
-                  <td className="px-3 py-2 text-center">
-                    <span className="inline-block px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-black text-xs">
-                      {score.total ?? 0}
-                    </span>
-                  </td>
-                  <td className="px-3 py-2 text-center">
-                    <span className={`text-xs font-black ${score.grade === 'A1' ? 'text-emerald-600' : score.grade === 'F9' ? 'text-red-500' : 'text-blue-600'}`}>
-                      {score.grade ?? '-'}
-                    </span>
-                  </td>
-                  <td className="px-5 py-2 text-right text-[10px] font-bold text-slate-500 italic">{score.remark ?? '-'}</td>
-                </tr>
-              );
-            })}
-            <tr className="bg-slate-50/80 font-black text-xs border-t-2 border-indigo-200">
-              <td className="px-5 py-2 uppercase text-[#0D2342]">Overall Aggregate</td>
-              <td colSpan={3} className="text-center text-slate-400 font-normal text-[10px]">{subjectKeys.length} Subjects Offered</td>
-              <td className="px-3 py-2 text-center text-indigo-800 text-sm font-black">{totalScoreObtained} / {totalObtainable}</td>
-              <td className="px-3 py-2 text-center text-amber-600 font-black">{percentage}%</td>
-              <td className="px-5 py-2 text-right text-emerald-600 uppercase text-[10px] font-bold">
-                {avgRemark}
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      {/* Remarks, Traits & Grading Grid */}
-      <div className="grid grid-cols-2 gap-4 mb-5">
-        {/* Remarks & Attendance */}
-        <div className="space-y-3">
-          <div className="bg-white rounded-2xl p-4 border border-indigo-100 shadow-sm">
-            <h3 className="text-[9px] font-black text-indigo-700 uppercase tracking-widest mb-1.5 flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-indigo-600" />
-              Class Teacher's Observation
-            </h3>
-            <p className="text-[11px] font-medium text-slate-700 leading-relaxed italic">
-              "{extras?.comments?.teacher || '—'}"
-            </p>
+            <div className="text-right flex flex-col items-end shrink-0">
+              <div className="inline-block px-2.5 py-0.5 rounded-full bg-indigo-600 text-white text-[8px] font-black tracking-widest uppercase mb-0.5 shadow-sm whitespace-nowrap">
+                {isFinalTermCard ? 'Official Terminal Report' : 'Official Term Report'}
+              </div>
+              <div className="text-xs font-extrabold text-slate-900 whitespace-nowrap">{school.term}</div>
+              <div className="text-[9px] font-bold t-faint whitespace-nowrap">{school.session} Session</div>
+            </div>
           </div>
 
-          <div className="bg-white rounded-2xl p-4 border border-indigo-100 shadow-sm">
-            <h3 className="text-[9px] font-black text-amber-600 uppercase tracking-widest mb-1.5 flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-              Principal's Executive Remark
-            </h3>
-            <p className="text-[11px] font-medium text-slate-700 leading-relaxed italic">
-              "{extras?.comments?.principal || '—'}"
-            </p>
+          {/* Student Profile Card */}
+          <div className="bg-white/95 border border-white/60 rounded-2xl p-2.5 shadow-sm flex items-center gap-3 mb-2">
+            <div className="w-11 h-11 rounded-lg bg-indigo-50 border border-white overflow-hidden shadow-xs flex-shrink-0">
+              {student.photoUrl ? (
+                <img src={student.photoUrl} alt="Student" className="w-full h-full object-cover" />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center bg-indigo-100 text-indigo-600 font-extrabold text-sm uppercase">
+                  {student.name.charAt(0)}
+                </div>
+              )}
+            </div>
+            <div className="grid grid-cols-5 gap-2 flex-grow text-[11px]">
+              <div className="col-span-2">
+                <div className="text-[7px] font-black t-muted uppercase tracking-wider">Student Name</div>
+                <div className="font-extrabold text-slate-900 leading-tight text-xs truncate">{student.name}</div>
+              </div>
+              <div>
+                <div className="text-[7px] font-black t-muted uppercase tracking-wider">Admission No</div>
+                <div className="font-bold text-slate-800">{student.admissionNo}</div>
+              </div>
+              <div>
+                <div className="text-[7px] font-black t-muted uppercase tracking-wider">Class / Grade</div>
+                <div className="font-extrabold text-indigo-600">{student.className}</div>
+              </div>
+              <div>
+                <div className="text-[7px] font-black t-muted uppercase tracking-wider">Gender</div>
+                <div className="font-bold text-slate-800">{student.gender || '—'}</div>
+              </div>
+            </div>
           </div>
 
-          {/* Term Metadata */}
-          <div className="bg-indigo-50/60 rounded-2xl p-3 border border-indigo-100 grid grid-cols-2 gap-2 text-[10px]">
-            <div>
-              <span className="text-slate-400 font-bold block text-[8px] uppercase">Attendance:</span>
-              <span className="font-extrabold text-slate-800">
-                {extras?.attendance?.present ?? '—'} / {extras?.attendance?.opened ?? '—'} Days
+          {/* Promotion Status Alert Banner (if applicable) */}
+          {student.promotionStatus && (
+            <div className="mb-2 p-1.5 rounded-lg bg-emerald-50 border border-emerald-500/30 flex items-center justify-between text-[10px]">
+              <span className="font-bold text-slate-700 uppercase tracking-wider text-[8px]">Promotion Decision:</span>
+              <span className="font-black text-emerald-700 px-2 py-0.2 rounded bg-emerald-100 text-[9px]">
+                {promotionDisplayText(student.promotionStatus, student.className)}
               </span>
             </div>
-            <div>
-              <span className="text-slate-400 font-bold block text-[8px] uppercase">Next Term Resumes:</span>
-              <span className="font-extrabold text-indigo-700">{extras?.nextTermBegins || '—'}</span>
+          )}
+
+          {/* Scores Table Card */}
+          <div className="bg-white/95 border border-white/60 rounded-2xl overflow-hidden shadow-sm mb-2">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-indigo-600 text-white text-[9px] font-[800] uppercase tracking-wider">
+                  <th className="px-2.5 py-1.5">Subject</th>
+                  {caList.map(ca => (
+                    <th key={ca.id} className="px-1 py-1.5 text-center">{ca.name} ({ca.max})</th>
+                  ))}
+                  <th className="px-1 py-1.5 text-center">Exam ({extras?.examMax ?? 60})</th>
+                  <th className="px-1.5 py-1.5 text-center">Total (100)</th>
+                  <th className="px-1 py-1.5 text-center">Grade</th>
+                  {showPos && <th className="px-1 py-1.5 text-center text-amber-300 font-black">Pos</th>}
+                  <th className="px-1 py-1.5 text-center t-accent5">High</th>
+                  <th className="px-1 py-1.5 text-center t-accent5">Avg</th>
+                  <th className="px-2 py-1.5 text-right">Remark</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-[11px]">
+                {Object.entries(scores || {}).length === 0 ? (
+                  <tr>
+                    <td colSpan={(showPos ? 8 : 7) + caList.length} className="px-4 py-4 text-center text-[10px] font-bold t-muted italic">
+                      No score records recorded for this term yet.
+                    </td>
+                  </tr>
+                ) : (
+                  Object.entries(scores).map(([subject, score]) => (
+                    <tr key={subject} className="hover:bg-indigo-50/20 transition-colors">
+                      <td className="px-2.5 py-1 font-extrabold text-slate-900 truncate max-w-[120px]">{subject}</td>
+                      {caList.map(ca => (
+                        <td key={ca.id} className="px-1 py-1 text-center font-semibold t-faint2">
+                          {score[ca.id] ?? '-'}
+                        </td>
+                      ))}
+                      <td className="px-1 py-1 text-center font-semibold t-faint2">{score.exam ?? '-'}</td>
+                      <td className="px-1.5 py-1 text-center">
+                        <span className="inline-block px-1.5 py-0.2 rounded-full bg-indigo-50 text-indigo-700 font-black text-[10px]">
+                          {subjectTotal(score) ?? '-'}
+                        </span>
+                      </td>
+                      <td className="px-1 py-1 text-center font-black text-indigo-600">{score.grade ?? '-'}</td>
+                      {showPos && <td className="px-1 py-1 text-center font-black text-indigo-700 bg-indigo-50/50">{score.position ?? '-'}</td>}
+                      <td className="px-1 py-1 text-center text-[10px] font-bold t-muted">{score.classHighest ?? '-'}</td>
+                      <td className="px-1 py-1 text-center text-[10px] font-bold t-muted">{score.classAvg ? `${score.classAvg}%` : '-'}</td>
+                      <td className="px-2 py-1 text-right text-[10px] font-semibold t-faint italic">{score.remark ?? '-'}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Observations, Behavioral Traits & Grading Interpretation */}
+          <div className="grid grid-cols-2 gap-2 mb-2">
+            {/* Remarks & Traits */}
+            <div className="space-y-1.5">
+              <div className="bg-white/95 border border-white/60 rounded-xl p-2 shadow-xs">
+                <h3 className="text-[7px] font-black t-muted uppercase tracking-wider mb-0.5 flex items-center gap-1">
+                  <span className="w-1 h-1 rounded-full bg-indigo-600" />
+                  Class Teacher's Observation
+                </h3>
+                <p className="text-[10px] font-bold text-slate-800 leading-snug italic min-h-[15px]">
+                  {extras?.comments?.teacher || ''}
+                </p>
+              </div>
+
+              <div className="bg-white/95 border border-white/60 rounded-xl p-2 shadow-xs">
+                <h3 className="text-[7px] font-black t-muted uppercase tracking-wider mb-0.5 flex items-center gap-1">
+                  <span className="w-1 h-1 rounded-full bg-indigo-600" />
+                  Principal's Official Remark
+                </h3>
+                <p className="text-[10px] font-bold text-slate-800 leading-snug italic min-h-[15px]">
+                  {extras?.comments?.principal || ''}
+                </p>
+              </div>
+
+              {/* Behavioral Traits Matrix */}
+              {extras?.traits && Object.keys(extras.traits).length > 0 && (
+                <div className="bg-white/95 border border-white/60 rounded-xl p-2 shadow-xs">
+                  <h3 className="text-[7px] font-black t-muted uppercase tracking-wider mb-1">Affective & Psychomotor Traits</h3>
+                  <div className="grid grid-cols-2 gap-1 text-[8px]">
+                    {Object.entries(extras.traits).map(([trait, rating]) => (
+                      <div key={trait} className="flex justify-between items-center px-1.5 py-0.5 bg-slate-50 rounded">
+                        <span className="font-bold text-slate-700 truncate">{trait}</span>
+                        <span className="font-black text-amber-500">{Number.isFinite(Number(rating)) && String(rating).trim() !== '' ? '★'.repeat(Math.max(0, Math.min(5, Math.round(Number(rating))))) : String(rating)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Grading Key & Next Term Notice */}
+            <div className="space-y-1.5">
+              <div className="bg-white/95 border border-white/60 rounded-xl p-2 shadow-xs">
+                <h3 className="text-[7px] font-black t-muted uppercase tracking-wider mb-1">Grading Key</h3>
+                <div className="grid grid-cols-2 gap-1 text-[8px]">
+                  {grades.map((g) => (
+                    <div key={g.grade} className="flex items-center justify-between p-1 rounded bg-indigo-50/50 border border-indigo-100/40">
+                      <span className="w-4 h-4 rounded bg-white flex items-center justify-center font-black text-indigo-600 text-[8px]">{g.grade}</span>
+                      <span className="font-bold text-slate-700 truncate px-0.5">{g.remark}</span>
+                      <span className="text-[7px] font-black t-muted">{g.min}-{g.max}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Calendar & Next Term Fees Card */}
+              <div className="bg-indigo-50/70 border border-indigo-100 rounded-xl p-2 text-[9px] space-y-0.5">
+                <div className="flex justify-between font-bold">
+                  <span className="t-faint">Vacation Date:</span>
+                  <span className="text-slate-800">{school.vacationDate || '—'}</span>
+                </div>
+                <div className="flex justify-between font-bold">
+                  <span className="text-indigo-600">Next Term Resumes:</span>
+                  <span className="text-indigo-900 font-extrabold">{school.resumptionDate || <span className="inline-block min-w-[90px] border-b border-dotted border-indigo-300">&nbsp;</span>}</span>
+                </div>
+                {school.nextTermFees && (
+                  <div className="flex justify-between font-bold pt-0.5 border-t border-indigo-100">
+                    <span className="t-faint">Next Term Bill:</span>
+                    <span className="text-emerald-700 font-black">{school.nextTermFees}</span>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </div>
 
-        {/* Traits & Grading Key */}
-        <div className="bg-white rounded-2xl p-4 border border-indigo-100 shadow-sm">
-          <h3 className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-2 flex items-center gap-1.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-            Grading Scale & Behavioral Evaluation
-          </h3>
-          <div className="grid grid-cols-3 gap-1.5 mb-3 text-[9px]">
-            <div className="p-1.5 bg-slate-50 rounded-lg text-center"><span className="text-slate-400 block text-[8px]">Punctuality</span><b className="text-indigo-700">{traitDisplay('punctuality')}</b></div>
-            <div className="p-1.5 bg-slate-50 rounded-lg text-center"><span className="text-slate-400 block text-[8px]">Neatness</span><b className="text-indigo-700">{traitDisplay('neatness')}</b></div>
-            <div className="p-1.5 bg-slate-50 rounded-lg text-center"><span className="text-slate-400 block text-[8px]">Politeness</span><b className="text-indigo-700">{traitDisplay('politeness')}</b></div>
+        {/* Signatures & Tamper-Proof Stamp */}
+        <div className="border-t border-slate-200/80 pt-2 flex items-center justify-between text-center px-4">
+          <div>
+            <div className="h-6 flex items-center justify-center mb-0.5 font-serif italic t-muted text-[10px]">
+              Authorized
+            </div>
+            <div className="text-[8px] font-black text-slate-800 uppercase tracking-widest">Class Teacher</div>
           </div>
-          <div className="grid grid-cols-2 gap-1 text-[9px]">
-            {(grades || []).slice(0, 6).map((g) => (
-              <div key={g.grade} className="flex items-center justify-between p-1 px-2 rounded-lg bg-indigo-50/40 border border-indigo-100/50">
-                <span className="font-black text-indigo-700">{g.grade}</span>
-                <span className="text-[8px] font-bold text-slate-500">{g.min}–{g.max}%</span>
-                <span className="text-[8px] font-extrabold text-slate-700 truncate">{g.remark}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
 
-      {/* Signatures */}
-      <div className="grid grid-cols-2 gap-10 px-6 pt-2">
-        <div className="text-center">
-          <div className="h-10 flex items-center justify-center mb-1 border-b border-indigo-200">
-            <span className="font-serif italic text-xs text-indigo-800">Approved by Form Teacher</span>
+          {/* School Official Stamp Watermark */}
+          <div className="w-12 h-12 rounded-full border-2 border-indigo-600/30 flex flex-col items-center justify-center text-[6px] font-black text-indigo-700 uppercase tracking-tighter transform -rotate-12 bg-white/50 shadow-xs">
+            <span>Official</span>
+            <span className="text-[7px] font-extrabold">SEAL</span>
+            <span>Verified</span>
           </div>
-          <div className="text-[9px] font-black text-slate-500 uppercase tracking-widest">Class Teacher</div>
-        </div>
-        <div className="text-center">
-          <div className="h-10 flex items-center justify-center mb-1 border-b border-indigo-200">
-            <span className="font-serif italic text-sm text-indigo-900 font-bold">{school.principal || 'Revd Nnamdi Nathaniel'}</span>
-          </div>
-          <div className="text-[9px] font-black text-slate-500 uppercase tracking-widest">School Principal</div>
-        </div>
-      </div>
 
-      <div className="mt-4 text-center text-[8px] font-black text-slate-400 uppercase tracking-[0.3em]">
-        Eagle Power Schools EduCore • WAEC Standard Terminal Evaluation System
+          <div>
+            <div className="h-6 flex items-center justify-center mb-0.5 font-['Dancing_Script',cursive] text-sm text-indigo-600">
+              {school.principal || 'School Administrator'}
+            </div>
+            <div className="text-[8px] font-black text-slate-800 uppercase tracking-widest">School Principal</div>
+          </div>
+        </div>
       </div>
     </div>
   );

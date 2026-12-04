@@ -1,18 +1,29 @@
+import { subjectTotal, termOrdinal, cn, toDossierReport } from './shared';
 import React from 'react';
 
+
+
 export const ClassicProfessionalTemplate = ({ data }) => {
-  if (!data) return null;
-  const { school = {}, student = {}, scores = {}, extras = {}, grades = [] } = data;
-  const subjectKeys = Object.keys(scores);
-  const totalScoreObtained = subjectKeys.reduce((acc, sub) => acc + (scores[sub]?.total || 0), 0);
-  const totalObtainable = subjectKeys.length * 100;
-  const percentage = totalObtainable > 0 ? Number(((totalScoreObtained / totalObtainable) * 100).toFixed(1)) : 0;
-  const avgBand = (grades || []).find(g => Math.round(percentage) >= g.min && Math.round(percentage) <= g.max);
-  const avgRemark = avgBand ? avgBand.remark : '—';
+  data = toDossierReport(data);
+  const { school, student, scores, extras, grades } = data;
+  const showPos = data.showPosition !== false;
+  const isFinalTermCard = termOrdinal(school.term) === 3;
+
+  const caList = extras?.caComponents && extras.caComponents.length > 0
+    ? extras.caComponents
+    : [
+        { id: 'ca1', name: 'CA 1', max: extras?.ca1Max ?? 20 },
+        { id: 'ca2', name: 'CA 2', max: extras?.ca2Max ?? 20 }
+      ];
 
   return (
-    <div className="bg-white w-[21cm] min-h-[29.7cm] p-[0.8cm] font-serif text-black border-[10px] border-double border-slate-900 mx-auto overflow-hidden print:m-0 print:border-[8px] print:shadow-none relative">
+    <div className="bg-white w-[210mm] max-w-[210mm] p-[6mm] box-border font-serif text-black border-[6px] border-double border-gray-800 mx-auto print:m-0 print:border-[6px] relative flex flex-col">
       <style>{`
+        .t-muted { color: #5b6b82; }
+        .t-faint { color: #7c8da6; }
+        .t-faint2 { color: #94a3b8; }
+        .t-accent5 { color: $#e5e5e5; }
+
         @media print {
           @page {
             size: A4 portrait;
@@ -24,112 +35,128 @@ export const ClassicProfessionalTemplate = ({ data }) => {
           }
         }
       `}</style>
-
-      <div className="border border-black p-5 h-full flex flex-col justify-between">
-        {/* Header */}
+      
+      <div className="border border-black p-3 flex flex-col">
         <div>
-          <div className="flex items-center justify-between border-b-2 border-black pb-3 mb-4">
-            <div className="w-16 h-16 border border-black p-1 flex items-center justify-center">
-              {school.logoUrl ? (
-                <img src={school.logoUrl} alt="Logo" className="w-full h-full object-contain" />
-              ) : (
-                <div className="text-xs font-bold text-center">CREST</div>
-              )}
+          {/* Header */}
+          <div className="flex items-center justify-between border-b-2 border-black pb-2 mb-2">
+            <div className="w-14 h-14 border border-black p-1 flex items-center justify-center shrink-0">
+               {school.logoUrl ? (
+                 <img src={school.logoUrl} alt="Logo" className="w-full h-full object-contain" />
+               ) : (
+                 <div className="text-sm font-bold">LOGO</div>
+               )}
             </div>
-            <div className="text-center flex-grow px-3">
-              <h1 className="text-xl font-bold uppercase tracking-wide leading-tight">{school.name}</h1>
-              {school.motto && <p className="text-[10px] italic">"{school.motto}"</p>}
-              <p className="text-[9px] uppercase font-bold tracking-wider leading-relaxed">{school.address}</p>
-              <p className="text-[8px] text-gray-600">{school.contact} • {school.email}</p>
+            <div className="text-center flex-grow px-2">
+              <h1 className="text-lg font-bold uppercase mb-0.5 leading-tight">{school.name}</h1>
+              {school.motto && <p className="text-[8px] italic mb-0.5">"{school.motto}"</p>}
+              <p className="text-[8px] uppercase font-bold tracking-wider leading-relaxed">{school.address}</p>
             </div>
-            <div className="w-16 h-16 border border-black flex flex-col items-center justify-center text-center p-1 bg-gray-50">
-              <div className="text-[8px] font-bold uppercase text-gray-500">Student<br/>Photo</div>
-            </div>
+            {student.photoUrl && (
+              <div className="w-14 h-14 border border-black p-0.5 bg-gray-50 shrink-0 overflow-hidden">
+                <img src={student.photoUrl} alt="Student" className="w-full h-full object-cover" />
+              </div>
+            )}
           </div>
 
-          <div className="text-center mb-3">
-            <h2 className="text-sm font-bold underline uppercase tracking-widest">Continuous Assessment & Terminal Report Card</h2>
-            <p className="text-xs font-bold mt-0.5">{school.term}, {school.session} Academic Session</p>
+          <div className="text-center mb-2">
+             <h2 className="text-xs font-bold underline uppercase tracking-widest">{isFinalTermCard ? 'Terminal Report Card' : 'Term Report Card'}</h2>
+             <p className="text-[10px] font-bold mt-0.5">{school.term}, {school.session} Session</p>
           </div>
 
           {/* Student Info */}
-          <div className="grid grid-cols-2 gap-x-6 gap-y-1.5 mb-4 text-xs border border-black p-2.5 bg-gray-50/50">
-            <div className="flex gap-2 items-end"><span className="font-bold">Pupil's Name:</span> <span className="border-b border-dotted border-black flex-grow truncate">{student.name}</span></div>
-            <div className="flex gap-2 items-end"><span className="font-bold">Admission No:</span> <span className="border-b border-dotted border-black flex-grow">{student.admissionNo}</span></div>
-            <div className="flex gap-2 items-end"><span className="font-bold">Class / Arm:</span> <span className="border-b border-dotted border-black flex-grow">{student.className}</span></div>
-            <div className="flex gap-2 items-end"><span className="font-bold">Class Position:</span> <span className="border-b border-dotted border-black flex-grow font-bold">{student.position || '1st'} of {student.classSize || 1}</span></div>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-1 mb-2 text-[11px] border border-black p-2 bg-gray-50/50">
+             <div className="flex gap-2 items-end"><span className="font-bold whitespace-nowrap">Name:</span> <span className="border-b border-dotted border-black flex-grow truncate pb-0.5">{student.name}</span></div>
+             <div className="flex gap-2 items-end"><span className="font-bold whitespace-nowrap">Adm No:</span> <span className="border-b border-dotted border-black flex-grow pb-0.5">{student.admissionNo}</span></div>
+             <div className="flex gap-2 items-end"><span className="font-bold whitespace-nowrap">Class:</span> <span className="border-b border-dotted border-black flex-grow pb-0.5">{student.className}</span></div>
+             <div className="flex gap-2 items-end"><span className="font-bold whitespace-nowrap">Gender:</span> <span className="border-b border-dotted border-black flex-grow pb-0.5">{student.gender}</span></div>
           </div>
 
           {/* Scores Table */}
-          <table className="w-full border-collapse border border-black text-[11px] mb-4">
+          <table className="w-full border-collapse border border-black text-[11px] mb-2">
             <thead>
-              <tr className="bg-gray-100">
-                <th className="border border-black px-2 py-1 text-left uppercase font-bold">Subjects</th>
-                <th className="border border-black px-1 py-1 text-center w-12 font-bold">CA 1</th>
-                <th className="border border-black px-1 py-1 text-center w-12 font-bold">CA 2</th>
-                <th className="border border-black px-1 py-1 text-center w-12 font-bold">Exam</th>
-                <th className="border border-black px-1 py-1 text-center w-12 font-bold">Total</th>
-                <th className="border border-black px-1 py-1 text-center w-12 font-bold">Grade</th>
+              <tr className="bg-gray-100 text-[10px]">
+                <th className="border border-black px-2 py-1 text-left uppercase font-bold tracking-wider">Subjects</th>
+                {caList.map(ca => (
+                  <th key={ca.id} className="border border-black px-1 py-1 text-center w-10 font-bold">{ca.name} ({ca.max})</th>
+                ))}
+                <th className="border border-black px-1 py-1 text-center w-10 font-bold">Exam ({extras?.examMax ?? 60})</th>
+                <th className="border border-black px-1 py-1 text-center w-10 font-bold">Total</th>
+                <th className="border border-black px-1 py-1 text-center w-10 font-bold">Grade</th>
+                {showPos && <th className="border border-black px-1 py-1 text-center w-10 font-bold">Pos</th>}
                 <th className="border border-black px-2 py-1 text-left font-bold">Remarks</th>
               </tr>
             </thead>
             <tbody>
-              {subjectKeys.map((sub) => {
-                const sc = scores[sub] || {};
-                return (
-                  <tr key={sub}>
-                    <td className="border border-black px-2 py-1 font-bold uppercase">{sub}</td>
-                    <td className="border border-black px-1 py-1 text-center">{sc.ca1 ?? '-'}</td>
-                    <td className="border border-black px-1 py-1 text-center">{sc.ca2 ?? '-'}</td>
-                    <td className="border border-black px-1 py-1 text-center">{sc.exam ?? '-'}</td>
-                    <td className="border border-black px-1 py-1 text-center font-bold">{sc.total ?? 0}</td>
-                    <td className="border border-black px-1 py-1 text-center font-bold">{sc.grade ?? '-'}</td>
-                    <td className="border border-black px-2 py-1 text-left italic text-[10px]">{sc.remark ?? '-'}</td>
-                  </tr>
-                );
-              })}
-              <tr className="bg-gray-100 font-bold border-t-2 border-black">
-                <td className="border border-black px-2 py-1 uppercase text-right">Overall Total / Avg</td>
-                <td colSpan={3} className="border border-black"></td>
-                <td className="border border-black px-1 py-1 text-center font-black">{totalScoreObtained}</td>
-                <td className="border border-black px-1 py-1 text-center">{percentage}%</td>
-                <td className="border border-black px-2 py-1 uppercase">{avgRemark}</td>
-              </tr>
+              {Object.entries(scores).map(([subject, score]) => (
+                <tr key={subject} className="break-inside-avoid">
+                  <td className="border border-black px-2 py-0.5 font-bold uppercase truncate max-w-[140px]">{subject}</td>
+                  {caList.map(ca => (
+                    <td key={ca.id} className="border border-black px-1 py-0.5 text-center">
+                      {score?.[ca.id] ?? '-'}
+                    </td>
+                  ))}
+                  <td className="border border-black px-1 py-0.5 text-center">{score.exam ?? '-'}</td>
+                  <td className="border border-black px-1 py-0.5 text-center font-bold">
+                    {subjectTotal(score) ?? '-'}
+                  </td>
+                  <td className="border border-black px-1 py-0.5 text-center font-bold">{score.grade ?? '-'}</td>
+                  {showPos && <td className="border border-black px-1 py-0.5 text-center font-bold">{score.position ?? '-'}</td>}
+                  <td className="border border-black px-2 py-0.5 text-[10px] italic truncate max-w-[140px]">{score.remark ?? '-'}</td>
+                </tr>
+              ))}
             </tbody>
           </table>
 
-          {/* Comments & Evaluation */}
-          <div className="grid grid-cols-2 gap-4 text-xs mb-3">
-            <div className="border border-black p-2">
-              <b className="block text-[10px] uppercase underline mb-1">Form Teacher's Report:</b>
-              <p className="italic text-[10px] leading-snug">
-                "{extras?.comments?.teacher || '—'}"
-              </p>
-            </div>
-            <div className="border border-black p-2">
-              <b className="block text-[10px] uppercase underline mb-1">Principal's Decision & Remarks:</b>
-              <p className="italic text-[10px] leading-snug">
-                "{extras?.comments?.principal || '—'}"
-              </p>
-            </div>
+          {/* Grading Key & Comments */}
+          <div className="grid grid-cols-12 gap-2 text-[10px] mb-2">
+             <div className="col-span-4 border border-black p-1.5">
+                <h3 className="font-bold underline mb-1 uppercase text-[9px]">Grading Key</h3>
+                <div className="space-y-0.5 text-[9px]">
+                   {grades.map(g => (
+                     <div key={g.grade} className="flex justify-between border-b border-gray-100 pb-0.5">
+                        <span className="font-bold w-3">{g.grade}</span>
+                        <span className="w-8 text-center">{g.min}-{g.max}</span>
+                        <span className="italic flex-grow text-right truncate pl-1">{g.remark}</span>
+                     </div>
+                   ))}
+                </div>
+             </div>
+             <div className="col-span-8 border border-black p-2 space-y-1.5">
+                <div className="break-inside-avoid">
+                   <h3 className="font-bold underline mb-0.5 uppercase text-[8px]">Class Teacher's Comment:</h3>
+                   <p className="italic border-b border-dotted border-black min-h-[1rem] text-[10.5px] leading-snug">
+                     {extras?.comments?.teacher || '..................................................................................................'}
+                   </p>
+                </div>
+                <div className="break-inside-avoid">
+                   <h3 className="font-bold underline mb-0.5 uppercase text-[8px]">Principal's Comment:</h3>
+                   <p className="italic border-b border-dotted border-black min-h-[1rem] text-[10.5px] leading-snug">
+                     {extras?.comments?.principal || '..................................................................................................'}
+                   </p>
+                </div>
+                <div className="break-inside-avoid">
+                   <h3 className="font-bold underline mb-0.5 uppercase text-[8px]">Next Term Begins:</h3>
+                   <p className="border-b border-dotted border-black min-h-[1rem] text-[10.5px] font-bold leading-snug">
+                     {school.resumptionDate || ''}
+                   </p>
+                </div>
+             </div>
           </div>
         </div>
 
-        {/* Bottom Signatures */}
-        <div>
-          <div className="grid grid-cols-2 gap-12 px-6 pt-3 text-center text-xs">
-            <div>
-              <div className="h-6 border-b border-black mb-1"></div>
-              <span className="font-bold uppercase tracking-wider text-[10px]">Class Teacher's Signature</span>
-            </div>
-            <div>
-              <div className="h-6 border-b border-black mb-1 font-serif italic text-xs">{school.principal || 'Revd Nnamdi Nathaniel'}</div>
-              <span className="font-bold uppercase tracking-wider text-[10px]">Principal's Signature & Stamp</span>
-            </div>
-          </div>
-          <div className="text-center text-[8px] text-gray-500 uppercase tracking-widest mt-3">
-            Eagle Power Schools • Official Terminal Academic Record
-          </div>
+        {/* Signatures */}
+        <div className="border-t border-black pt-2 mt-3 grid grid-cols-2 gap-8 text-center text-[9px] font-bold uppercase">
+           <div className="space-y-0.5 break-inside-avoid">
+              <div className="border-b border-black h-5" />
+              <p className="tracking-widest">Class Teacher's Signature</p>
+           </div>
+           <div className="space-y-0.5 break-inside-avoid">
+              <div className="border-b border-black h-5 flex items-center justify-center italic font-serif lowercase text-xs leading-none">
+                 {school.principal}
+              </div>
+              <p className="tracking-widest">Principal's Signature & Stamp</p>
+           </div>
         </div>
       </div>
     </div>

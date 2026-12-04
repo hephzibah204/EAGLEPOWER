@@ -149,7 +149,7 @@ export const EliteModernTemplate = ({ data }) => {
               Class Teacher's Observation
             </h3>
             <p className="text-[11px] font-medium text-slate-700 leading-relaxed italic">
-              "{extras?.comments?.teacher || 'An attentive and disciplined student with commendable classroom participation.'}"
+              "{extras?.comments?.teacher || '—'}"
             </p>
           </div>
 
@@ -159,7 +159,7 @@ export const EliteModernTemplate = ({ data }) => {
               Principal's Executive Remark
             </h3>
             <p className="text-[11px] font-medium text-slate-700 leading-relaxed italic">
-              "{extras?.comments?.principal || 'Sterling performance. Maintain this high academic benchmark.'}"
+              "{extras?.comments?.principal || '—'}"
             </p>
           </div>
 
@@ -168,12 +168,12 @@ export const EliteModernTemplate = ({ data }) => {
             <div>
               <span className="text-slate-400 font-bold block text-[8px] uppercase">Attendance:</span>
               <span className="font-extrabold text-slate-800">
-                {extras?.attendance?.present || 116} / {extras?.attendance?.opened || 120} Days
+                {extras?.attendance?.present ?? '—'} / {extras?.attendance?.opened ?? '—'} Days
               </span>
             </div>
             <div>
               <span className="text-slate-400 font-bold block text-[8px] uppercase">Next Term Resumes:</span>
-              <span className="font-extrabold text-indigo-700">{extras?.nextTermBegins || '2025-04-28'}</span>
+              <span className="font-extrabold text-indigo-700">{extras?.nextTermBegins || '—'}</span>
             </div>
           </div>
         </div>

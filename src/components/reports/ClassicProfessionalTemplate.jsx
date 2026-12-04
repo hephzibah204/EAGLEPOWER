@@ -101,13 +101,13 @@ export const ClassicProfessionalTemplate = ({ data }) => {
             <div className="border border-black p-2">
               <b className="block text-[10px] uppercase underline mb-1">Form Teacher's Report:</b>
               <p className="italic text-[10px] leading-snug">
-                "{extras?.comments?.teacher || 'An attentive and disciplined student with commendable classroom participation.'}"
+                "{extras?.comments?.teacher || '—'}"
               </p>
             </div>
             <div className="border border-black p-2">
               <b className="block text-[10px] uppercase underline mb-1">Principal's Decision & Remarks:</b>
               <p className="italic text-[10px] leading-snug">
-                "{extras?.comments?.principal || 'Sterling performance. Maintain this high academic benchmark.'}"
+                "{extras?.comments?.principal || '—'}"
               </p>
             </div>
           </div>

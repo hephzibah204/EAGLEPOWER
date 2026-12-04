@@ -96,6 +96,32 @@ import StaffCommunicationConsole from './staff/StaffCommunicationConsole';
 import SystemHelpGuide from './SystemHelpGuide';
 import StaffAttendance from './StaffAttendance';
 
+// A fault inside one report template must degrade to a message in the
+// report panel, never white-screen the whole signed-in portal (the
+// 2026-12-04 report-card crash took down the entire app this way).
+class ReportErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false };
+  }
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  componentDidCatch(error) {
+    console.error('Report card render failed:', error);
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="p-8 text-center text-rose-300 text-xs bg-slate-950 rounded-3xl border border-rose-900/50">
+          This report card could not be displayed. Please try another template, or contact the school office if it persists.
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function PortalDashboard({
   isOpen = true,
   onClose,
@@ -419,6 +445,7 @@ export default function PortalDashboard({
   const [standardReport, setStandardReport] = useState(null);
   const [studentSelectedTemplate, setStudentSelectedTemplate] = useState('ELITE');
   const [reportCardLoading, setReportCardLoading] = useState(false);
+  const [reportCardError, setReportCardError] = useState('');
   const reportCardRequest = useRef(0);
   const [studentSearchQuery, setStudentSearchQuery] = useState('');
 
@@ -2127,32 +2154,33 @@ export default function PortalDashboard({
     if (!cleanId) return;
 
     setReportCardLoading(true);
+    setReportCardError('');
     setStudentReportCard(null);
     setStandardReport(null);
     try {
       const headers = authToken ? { Authorization: `Bearer ${authToken}` } : {};
       const res = await fetch(`${API_BASE}/exams/report-card/${encodeURIComponent(cleanId)}`, { headers });
       if (requestId !== reportCardRequest.current) return;
-      if (res.ok) {
-        const d = await res.json();
-        if (requestId !== reportCardRequest.current) return;
-        if (d.report_card) {
-          setStudentReportCard(d.report_card);
-          if (d.standard_report) {
-            setStandardReport(d.standard_report);
-            if (d.standard_report.template) {
-              setStudentSelectedTemplate(d.standard_report.template);
-            }
+      const d = await res.json().catch(() => null);
+      if (requestId !== reportCardRequest.current) return;
+      if (res.ok && d?.report_card) {
+        setStudentReportCard(d.report_card);
+        if (d.standard_report) {
+          setStandardReport(d.standard_report);
+          if (d.standard_report.template) {
+            setStudentSelectedTemplate(d.standard_report.template);
           }
-          return;
         }
+        return;
       }
       setStudentReportCard(null);
       setStandardReport(null);
+      setReportCardError(d?.message || 'This report card could not be loaded.');
     } catch {
       if (requestId === reportCardRequest.current) {
         setStudentReportCard(null);
         setStandardReport(null);
+        setReportCardError('Could not reach the server to load this report card. Check your connection and try again.');
       }
     } finally {
       if (requestId === reportCardRequest.current) setReportCardLoading(false);
@@ -8461,9 +8489,9 @@ export default function PortalDashboard({
                                 if (!studentSearchQuery) return true;
                                 const q = studentSearchQuery.toLowerCase();
                                 return (
-                                  s.first_name.toLowerCase().includes(q) ||
-                                  s.last_name.toLowerCase().includes(q) ||
-                                  s.admission_no.toLowerCase().includes(q) ||
+                                  (s.first_name || '').toLowerCase().includes(q) ||
+                                  (s.last_name || '').toLowerCase().includes(q) ||
+                                  (s.admission_no || '').toLowerCase().includes(q) ||
                                   (s.class_name && s.class_name.toLowerCase().includes(q))
                                 );
                               })
@@ -8500,6 +8528,7 @@ export default function PortalDashboard({
                     </div>
                   </div>
 
+                  <ReportErrorBoundary key={`${selectedStudentAdmNo}-${studentSelectedTemplate}`}>
                   {reportCardLoading ? (
                     <div className="p-8 text-center text-slate-400 text-xs">Loading official report card dossier...</div>
                   ) : standardReport ? (
@@ -8522,28 +8551,28 @@ export default function PortalDashboard({
                       {/* Crest & Header */}
                       <div className="text-center pb-4 border-b border-slate-800 space-y-1">
                         <img src="/assets/official-logo.jpg" alt="Official Eagle Power Seal" className="w-14 h-14 mx-auto rounded-full border-2 border-amber-400 object-cover" />
-                        <h4 className="text-base font-black text-white uppercase tracking-wider">{studentReportCard.school_info.name}</h4>
-                        <p className="text-[11px] text-amber-400 font-bold italic">"{studentReportCard.school_info.motto}"</p>
-                        <p className="text-[10px] text-slate-400">{studentReportCard.school_info.campus_address} &bull; {studentReportCard.school_info.government_approval}</p>
+                        <h4 className="text-base font-black text-white uppercase tracking-wider">{studentReportCard.school_info?.name || 'Eagle Power Schools'}</h4>
+                        <p className="text-[11px] text-amber-400 font-bold italic">"{studentReportCard.school_info?.motto || ''}"</p>
+                        <p className="text-[10px] text-slate-400">{studentReportCard.school_info?.campus_address || ''} &bull; {studentReportCard.school_info?.government_approval || ''}</p>
                       </div>
 
                       {/* Standings Cards */}
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3 bg-slate-900 rounded-2xl border border-slate-800">
                         <div>
                           <span className="text-[10px] text-slate-400 uppercase block">Student Name</span>
-                          <strong className="text-white text-xs">{studentReportCard.student.full_name}</strong>
+                          <strong className="text-white text-xs">{studentReportCard.student?.full_name || ''}</strong>
                         </div>
                         <div>
                           <span className="text-[10px] text-slate-400 uppercase block">Class Standing</span>
-                          <strong className="text-amber-400 text-xs">{studentReportCard.performance_summary.class_position}</strong>
+                          <strong className="text-amber-400 text-xs">{studentReportCard.performance_summary?.class_position || '—'}</strong>
                         </div>
                         <div>
                           <span className="text-[10px] text-slate-400 uppercase block">Term Average</span>
-                          <strong className="text-emerald-400 text-xs">{studentReportCard.performance_summary.average_percentage}%</strong>
+                          <strong className="text-emerald-400 text-xs">{studentReportCard.performance_summary?.average_percentage ?? '—'}%</strong>
                         </div>
                         <div>
                           <span className="text-[10px] text-slate-400 uppercase block">Resumption Date</span>
-                          <strong className="text-slate-200 text-xs">{studentReportCard.academic_period.next_term_resumption}</strong>
+                          <strong className="text-slate-200 text-xs">{studentReportCard.academic_period?.next_term_resumption || '—'}</strong>
                         </div>
                       </div>
 
@@ -8554,7 +8583,7 @@ export default function PortalDashboard({
                             <tr className="bg-slate-900 text-slate-400 font-bold border-b border-slate-800 text-[10px] uppercase">
                               <th className="p-2.5">Subject</th>
                               {(() => {
-                                const cardDiv = (studentReportCard.student?.class_division || studentReportCard.student?.class_name || '').toLowerCase();
+                                const cardDiv = (studentReportCard.student?.division || studentReportCard.student?.class_division || studentReportCard.student?.class_name || studentReportCard.student?.class || '').toLowerCase();
                                 const isCardPrimary = cardDiv.includes('primary') || cardDiv.includes('basic') || cardDiv.includes('nursery');
                                 return (
                                   <>
@@ -8569,7 +8598,7 @@ export default function PortalDashboard({
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-800/60">
-                            {studentReportCard.subjects.map((s, i) => (
+                            {(studentReportCard.subjects || []).map((s, i) => (
                               <tr key={i} className="hover:bg-slate-900/30">
                                 <td className="p-2.5 font-bold text-white">{s.subject_name}</td>
                                 <td className="p-2.5 text-center text-slate-300">{s.ca_score}</td>
@@ -8602,21 +8631,22 @@ export default function PortalDashboard({
                             )}
                           </div>
                           <p className="text-xs text-slate-200 italic">
-                            "{studentReportCard.evaluations?.teacher_remark || studentReportCard.comments?.form_teacher || 'Very dedicated and attentive scholar. Keeps up high academic standard.'}"
+                            "{studentReportCard.evaluations?.teacher_remark || studentReportCard.comments?.form_teacher || '—'}"
                           </p>
                         </div>
 
                         <div className="p-3 bg-slate-900 rounded-xl border border-slate-800 space-y-1">
                           <span className="text-[10px] font-bold text-amber-400 uppercase">Head Administrator's Official Endorsement</span>
                           <p className="text-xs text-slate-200 italic">
-                            "{studentReportCard.evaluations?.principal_remark || studentReportCard.comments?.principal || 'An outstanding and disciplined scholar.'}"
+                            "{studentReportCard.evaluations?.principal_remark || studentReportCard.comments?.principal || '—'}"
                           </p>
                         </div>
                       </div>
                     </div>
                   ) : (
-                    <div className="p-8 text-center text-slate-400 text-xs">No result card on file for this student.</div>
+                    <div className="p-8 text-center text-slate-400 text-xs">{reportCardError || 'No result card on file for this student.'}</div>
                   )}
+                  </ReportErrorBoundary>
                 </div>
               )}
 

@@ -17,7 +17,7 @@ export const CherithClassicTemplate = ({ data }) => {
   const ca2Max = isPrimary ? 20 : 15;
   const examMax = isPrimary ? 60 : 70;
 
-  const attendanceObj = extras?.attendance || { opened: 120, present: 116, absent: 4 };
+  const attendanceObj = extras?.attendance || {};
 
   const affectiveTraits = [
     { name: 'Punctuality & Assembly', key: 'punctuality' },
@@ -38,14 +38,17 @@ export const CherithClassicTemplate = ({ data }) => {
     { name: 'Club & Society Participation', key: 'club' },
   ];
 
+  // Only ratings a teacher actually entered are shown; nothing is
+  // invented for a skill that was never assessed.
   const getTraitRating = (key) => {
-    if (extras?.traits && extras.traits[key] !== undefined) {
-      return Number(extras.traits[key]) || 5;
-    }
-    if (extras?.psychomotor && extras.psychomotor[key] !== undefined) {
-      return Number(extras.psychomotor[key]) || 5;
-    }
-    return 4;
+    const raw = (extras?.traits && extras.traits[key] !== undefined && extras.traits[key] !== null)
+      ? extras.traits[key]
+      : (extras?.psychomotor && extras.psychomotor[key] !== undefined && extras.psychomotor[key] !== null)
+        ? extras.psychomotor[key]
+        : null;
+    if (raw === null) return '—';
+    const n = Number(raw);
+    return Number.isFinite(n) ? `${n} / 5` : '—';
   };
 
   return (
@@ -200,9 +203,9 @@ export const CherithClassicTemplate = ({ data }) => {
                 Attendance Record
               </div>
               <div className="grid grid-cols-3 divide-x divide-indigo-200 text-center p-1 bg-indigo-50/20 font-bold">
-                <div><span className="text-slate-400 block text-[7px]">Days Opened</span><b>{attendanceObj.opened || 120}</b></div>
-                <div><span className="text-slate-400 block text-[7px]">Days Present</span><b className="text-emerald-700">{attendanceObj.present || 116}</b></div>
-                <div><span className="text-slate-400 block text-[7px]">Days Absent</span><b className="text-red-500">{attendanceObj.absent || 4}</b></div>
+                <div><span className="text-slate-400 block text-[7px]">Days Opened</span><b>{attendanceObj.opened ?? '—'}</b></div>
+                <div><span className="text-slate-400 block text-[7px]">Days Present</span><b className="text-emerald-700">{attendanceObj.present ?? '—'}</b></div>
+                <div><span className="text-slate-400 block text-[7px]">Days Absent</span><b className="text-red-500">{attendanceObj.absent ?? '—'}</b></div>
               </div>
             </div>
 
@@ -215,7 +218,7 @@ export const CherithClassicTemplate = ({ data }) => {
                 {psychomotorSkills.map(skill => (
                   <div key={skill.key} className="flex justify-between items-center px-2 py-0.5">
                     <span className="text-[7.5px] font-bold text-slate-700">{skill.name}</span>
-                    <span className="font-black text-indigo-700 text-[8px]">{getTraitRating(skill.key)} / 5</span>
+                    <span className="font-black text-indigo-700 text-[8px]">{getTraitRating(skill.key)}</span>
                   </div>
                 ))}
               </div>
@@ -232,7 +235,7 @@ export const CherithClassicTemplate = ({ data }) => {
                 {affectiveTraits.map(trait => (
                   <div key={trait.key} className="flex justify-between items-center px-2 py-0.5">
                     <span className="text-[7.5px] font-bold text-slate-700">{trait.name}</span>
-                    <span className="font-black text-indigo-700 text-[8px]">{getTraitRating(trait.key)} / 5</span>
+                    <span className="font-black text-indigo-700 text-[8px]">{getTraitRating(trait.key)}</span>
                   </div>
                 ))}
               </div>
@@ -241,7 +244,7 @@ export const CherithClassicTemplate = ({ data }) => {
             {/* Promotion & Resumption Box */}
             <div className="border border-amber-300 bg-amber-50/50 rounded p-1.5 text-center">
               <div className="text-[7.5px] font-black uppercase text-amber-800">Next Term Resumption:</div>
-              <div className="text-[9px] font-black text-indigo-900">{extras?.nextTermBegins || 'Monday, 28th April, 2025'}</div>
+              <div className="text-[9px] font-black text-indigo-900">{extras?.nextTermBegins || '—'}</div>
               <div className="text-[7.5px] font-black uppercase text-emerald-800 mt-1">Status: {extras?.promotion || 'PROMOTED TO NEXT CLASS'}</div>
             </div>
           </div>
@@ -252,13 +255,13 @@ export const CherithClassicTemplate = ({ data }) => {
           <div className="border border-indigo-200 rounded p-1.5 bg-slate-50/50">
             <b className="text-[#0D2342] uppercase block text-[7.5px] mb-0.5">Class Teacher's Remarks:</b>
             <p className="italic text-slate-700 leading-snug">
-              "{extras?.comments?.teacher || 'An exceptionally focused and dedicated pupil. Conduct in classroom activities is highly commendable.'}"
+              "{extras?.comments?.teacher || '—'}"
             </p>
           </div>
           <div className="border border-indigo-200 rounded p-1.5 bg-slate-50/50">
             <b className="text-[#0D2342] uppercase block text-[7.5px] mb-0.5">Principal's Decision & Remarks:</b>
             <p className="italic text-slate-700 leading-snug">
-              "{extras?.comments?.principal || 'A sterling performance. Keep upholding the school motto of Love, Truth and Service.'}"
+              "{extras?.comments?.principal || '—'}"
             </p>
           </div>
         </div>

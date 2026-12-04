@@ -17,7 +17,7 @@ export const AlQalamClassicTemplate = ({ data }) => {
   const ca2Max = isPrimary ? 20 : 15;
   const examMax = isPrimary ? 60 : 70;
 
-  const attendanceObj = extras?.attendance || { opened: 120, present: 116, absent: 4 };
+  const attendanceObj = extras?.attendance || {};
 
   const moralTraits = [
     { name: 'Moral Uprightness & Honesty', key: 'honesty' },
@@ -159,13 +159,13 @@ export const AlQalamClassicTemplate = ({ data }) => {
             Attendance & Termly Resumption
           </h4>
           <div className="grid grid-cols-3 gap-1 text-center py-1 bg-white rounded border border-emerald-200 mb-1">
-            <div><span className="text-[7px] text-slate-400 block uppercase">Opened</span><b>{attendanceObj.opened || 120}</b></div>
-            <div><span className="text-[7px] text-slate-400 block uppercase">Present</span><b className="text-emerald-800">{attendanceObj.present || 116}</b></div>
-            <div><span className="text-[7px] text-slate-400 block uppercase">Absent</span><b className="text-red-600">{attendanceObj.absent || 4}</b></div>
+            <div><span className="text-[7px] text-slate-400 block uppercase">Opened</span><b>{attendanceObj.opened ?? '—'}</b></div>
+            <div><span className="text-[7px] text-slate-400 block uppercase">Present</span><b className="text-emerald-800">{attendanceObj.present ?? '—'}</b></div>
+            <div><span className="text-[7px] text-slate-400 block uppercase">Absent</span><b className="text-red-600">{attendanceObj.absent ?? '—'}</b></div>
           </div>
           <div className="bg-amber-50 rounded p-1 text-center border border-amber-200 text-[8px]">
             <span className="font-black uppercase text-amber-900 block">Next Term Resumes:</span>
-            <b className="text-emerald-900 font-black">{extras?.nextTermBegins || 'Monday, 28th April, 2025'}</b>
+            <b className="text-emerald-900 font-black">{extras?.nextTermBegins || '—'}</b>
           </div>
         </div>
       </div>
@@ -175,13 +175,13 @@ export const AlQalamClassicTemplate = ({ data }) => {
         <div className="border border-emerald-700 rounded p-1.5 bg-white">
           <b className="text-emerald-900 uppercase block text-[7.5px] mb-0.5">Class Form Master's Remark:</b>
           <p className="italic text-slate-700 leading-snug">
-            "{extras?.comments?.teacher || 'An exceptionally focused and dedicated pupil. Conduct in classroom activities is highly commendable.'}"
+            "{extras?.comments?.teacher || '—'}"
           </p>
         </div>
         <div className="border border-emerald-700 rounded p-1.5 bg-white">
           <b className="text-emerald-900 uppercase block text-[7.5px] mb-0.5">Principal's Decision & Seal:</b>
           <p className="italic text-slate-700 leading-snug">
-            "{extras?.comments?.principal || 'A sterling performance. Keep upholding the school motto of Love, Truth and Service.'}"
+            "{extras?.comments?.principal || '—'}"
           </p>
         </div>
       </div>

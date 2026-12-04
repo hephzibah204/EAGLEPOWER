@@ -480,7 +480,7 @@ export async function runStaffCommScheduler(env) {
 // Durable record stores (D1 tables classes_store / subjects_store / staff_store):
 // each row holds the full merged record as JSON; deleted=1 hides a baseline record.
 // In-memory maps mirror the same contract when the DB binding is absent.
-const memStores = { classes_store: new Map(), subjects_store: new Map(), staff_store: new Map(), marks_store: new Map(), sections_store: new Map() };
+const memStores = { classes_store: new Map(), subjects_store: new Map(), staff_store: new Map(), marks_store: new Map(), sections_store: new Map(), report_extras_store: new Map() };
 
 async function loadStoreMap(env, table) {
   if (env && env.DB) {
@@ -578,7 +578,7 @@ function clampScore(value, max) {
   return Math.min(max, Math.max(0, Math.round(n * 10) / 10));
 }
 
-function computeEntryScores(scheme, entry) {
+function computeEntryScores(scheme, entry, division) {
   const hasComponents = ['ca1_score', 'ca2_score', 'project_score']
     .some(k => entry[k] !== undefined && entry[k] !== null && entry[k] !== '');
   let ca1 = null, ca2 = null, project = null, ca;
@@ -592,16 +592,11 @@ function computeEntryScores(scheme, entry) {
   }
   const exam = clampScore(entry.exam_score || 0, scheme.examMax);
   const total = ca + exam;
-  let grade = 'F9', remark = 'Fail';
-  if (total >= 75) { grade = 'A1'; remark = 'Distinction / Excellent'; }
-  else if (total >= 70) { grade = 'B2'; remark = 'Very Good'; }
-  else if (total >= 65) { grade = 'B3'; remark = 'Good'; }
-  else if (total >= 60) { grade = 'C4'; remark = 'Credit'; }
-  else if (total >= 55) { grade = 'C5'; remark = 'Credit'; }
-  else if (total >= 50) { grade = 'C6'; remark = 'Credit'; }
-  else if (total >= 45) { grade = 'D7'; remark = 'Pass'; }
-  else if (total >= 40) { grade = 'E8'; remark = 'Weak Pass'; }
-  return { ca1_score: ca1, ca2_score: ca2, project_score: project, ca_score: ca, exam_score: exam, total_score: total, grade, remark };
+  // Grade on the class division's own scale (Primary Mastery, BECE, EYFS,
+  // WAEC) - previously every division was graded on the WAEC bands, so a
+  // Primary pupil's 83 was stored as A1 instead of A+.
+  const graded = gradeForDivision(total, division);
+  return { ca1_score: ca1, ca2_score: ca2, project_score: project, ca_score: ca, exam_score: exam, total_score: total, grade: graded.grade, remark: graded.remark };
 }
 
 async function loadMergedMarks(env, dbData) {
@@ -624,7 +619,14 @@ async function loadMergedMarks(env, dbData) {
   return merged;
 }
 
-function gradeForTotal(total) {
+function gradeForTotal(total, division) {
+  // With a division, grade on that division's published scale (the same
+  // scales /api/exams/grading-scales serves). Without one, keep the legacy
+  // WAEC bands the older callers were built against.
+  if (division) {
+    const r = gradeForDivision(total, division);
+    return { grade: r.grade, remark: r.remark };
+  }
   if (total >= 75) return { grade: 'A1', remark: 'Distinction / Excellent' };
   if (total >= 70) return { grade: 'B2', remark: 'Very Good' };
   if (total >= 65) return { grade: 'B3', remark: 'Good' };
@@ -634,6 +636,200 @@ function gradeForTotal(total) {
   if (total >= 45) return { grade: 'D7', remark: 'Pass' };
   if (total >= 40) return { grade: 'E8', remark: 'Weak Pass' };
   return { grade: 'F9', remark: 'Fail' };
+}
+
+// Division grading scales, ported from server/src/services/gradingScale.js
+// (the reference engine behind /api/exams/grading-scales).
+const DIVISION_GRADING_SCALES = {
+  'Senior College': {
+    name: 'WAEC / WASSCE 9-Point Scale', code: 'WAEC',
+    grades: [
+      { min: 75, max: 100, grade: 'A1', remark: 'Distinction / Excellent', gpa: 4.0, isPass: true },
+      { min: 70, max: 74, grade: 'B2', remark: 'Very Good', gpa: 3.5, isPass: true },
+      { min: 65, max: 69, grade: 'B3', remark: 'Good', gpa: 3.0, isPass: true },
+      { min: 60, max: 64, grade: 'C4', remark: 'Credit', gpa: 2.5, isPass: true },
+      { min: 55, max: 59, grade: 'C5', remark: 'Credit', gpa: 2.0, isPass: true },
+      { min: 50, max: 54, grade: 'C6', remark: 'Credit', gpa: 1.5, isPass: true },
+      { min: 45, max: 49, grade: 'D7', remark: 'Pass', gpa: 1.0, isPass: true },
+      { min: 40, max: 44, grade: 'E8', remark: 'Weak Pass', gpa: 0.5, isPass: true },
+      { min: 0, max: 39, grade: 'F9', remark: 'Fail', gpa: 0.0, isPass: false }
+    ]
+  },
+  'Junior College': {
+    name: 'Universal Basic Education (UBE / BECE) Scale', code: 'BECE',
+    grades: [
+      { min: 75, max: 100, grade: 'A', remark: 'Distinction', gpa: 4.0, isPass: true },
+      { min: 65, max: 74, grade: 'B', remark: 'Upper Credit', gpa: 3.0, isPass: true },
+      { min: 50, max: 64, grade: 'C', remark: 'Lower Credit', gpa: 2.0, isPass: true },
+      { min: 40, max: 49, grade: 'P', remark: 'Pass', gpa: 1.0, isPass: true },
+      { min: 0, max: 39, grade: 'F', remark: 'Fail', gpa: 0.0, isPass: false }
+    ]
+  },
+  'Primary': {
+    name: 'Primary Mastery Scale', code: 'PRIMARY_MASTERY',
+    grades: [
+      { min: 80, max: 100, grade: 'A+', remark: 'Exceptional Mastery', gpa: 4.0, isPass: true },
+      { min: 70, max: 79, grade: 'A', remark: 'Excellent', gpa: 3.5, isPass: true },
+      { min: 60, max: 69, grade: 'B', remark: 'Very Good', gpa: 3.0, isPass: true },
+      { min: 50, max: 59, grade: 'C', remark: 'Good', gpa: 2.0, isPass: true },
+      { min: 40, max: 49, grade: 'D', remark: 'Satisfactory', gpa: 1.0, isPass: true },
+      { min: 0, max: 39, grade: 'E', remark: 'Needs Academic Support', gpa: 0.0, isPass: false }
+    ]
+  },
+  'Nursery': {
+    name: 'Early Years Foundation Stage (EYFS) Mastery Rubric', code: 'EYFS',
+    grades: [
+      { min: 80, max: 100, grade: 'EE', remark: 'Exceeding Expectations', gpa: 4.0, isPass: true },
+      { min: 60, max: 79, grade: 'ME', remark: 'Meeting Expectations', gpa: 3.0, isPass: true },
+      { min: 40, max: 59, grade: 'AE', remark: 'Approaching Expectations', gpa: 2.0, isPass: true },
+      { min: 0, max: 39, grade: 'ES', remark: 'Emerging Skills', gpa: 1.0, isPass: false }
+    ]
+  }
+};
+DIVISION_GRADING_SCALES['Primary School'] = DIVISION_GRADING_SCALES['Primary'];
+DIVISION_GRADING_SCALES['Nursery School'] = DIVISION_GRADING_SCALES['Nursery'];
+
+function getScaleForDivision(division) {
+  if (!division) return DIVISION_GRADING_SCALES['Senior College'];
+  const divNormalized = String(division).trim();
+  if (DIVISION_GRADING_SCALES[divNormalized]) return DIVISION_GRADING_SCALES[divNormalized];
+  const lower = divNormalized.toLowerCase();
+  if (lower.includes('nursery') || lower.includes('reception') || lower.includes('creche')) return DIVISION_GRADING_SCALES['Nursery'];
+  if (lower.includes('primary') || lower.includes('basic')) return DIVISION_GRADING_SCALES['Primary'];
+  if (lower.includes('junior') || lower.includes('jss')) return DIVISION_GRADING_SCALES['Junior College'];
+  return DIVISION_GRADING_SCALES['Senior College'];
+}
+
+// calculateGradeAndRemark port: grade + remark + gpa + isPass on the
+// division's own scale.
+function gradeForDivision(total, division) {
+  const score = Math.max(0, Math.min(100, Math.round(Number(total) || 0)));
+  const scale = getScaleForDivision(division);
+  for (const g of scale.grades) {
+    if (score >= g.min && score <= g.max) {
+      return { grade: g.grade, remark: g.remark, gpa: g.gpa, isPass: g.isPass, scale };
+    }
+  }
+  const lowest = scale.grades[scale.grades.length - 1];
+  return { grade: lowest.grade, remark: lowest.remark, gpa: lowest.gpa, isPass: lowest.isPass, scale };
+}
+
+// getPromotionDecision port: promotion is an ANNUAL decision, made in Third
+// Term from the cumulative average. Earlier terms are progress, not verdicts.
+function getPromotionDecision(cumulativeAverage, currentTerm) {
+  const avg = parseFloat(cumulativeAverage) || 0;
+  const isFinal = currentTerm === 'Third Term' || currentTerm === '3rd Term';
+  if (!isFinal) {
+    return { status: 'PROGRESSING', decision_label: 'Progressing into Next Term', recommendation: 'Continuous term-by-term assessment ongoing.', color: 'blue' };
+  }
+  if (avg >= 50.0) {
+    return { status: 'PROMOTED', decision_label: 'PROMOTED TO NEXT CLASS', recommendation: avg >= 75 ? 'Outstanding academic excellence. Recommended for honors recognition.' : 'Satisfactory mastery of academic syllabus. Ready for next academic grade.', color: 'emerald' };
+  }
+  if (avg >= 40.0) {
+    return { status: 'PROMOTED_ON_TRIAL', decision_label: 'PROMOTED ON TRIAL', recommendation: 'Borderline academic average. Promoted on trial with mandatory holiday study clinics and close teacher supervision.', color: 'amber' };
+  }
+  return { status: 'REPEAT', decision_label: 'REPEAT CLASS / REMEDIAL CLINIC', recommendation: 'Academic average below statutory progression threshold. Class repetition and diagnostic coaching required.', color: 'rose' };
+}
+
+// generateAiReportComments port (server/src/services/inHouseAi.js): the
+// fallback remarks used only when no teacher/principal comment was saved.
+// Derived from the pupil's real average, position and register attendance.
+function generateReportComments({ firstName, average, position, classSize, attendance }) {
+  const name = (firstName || 'The scholar').trim();
+  const avg = typeof average === 'number' ? average : parseFloat(average) || 50;
+  const posNum = typeof position === 'number' ? position : parseInt(position) || 0;
+  const totalStudents = typeof classSize === 'number' ? classSize : parseInt(classSize) || 0;
+
+  let teacherComment = '';
+  if (posNum === 1 && totalStudents > 1) {
+    teacherComment = `Outstanding 1st position in a class of ${totalStudents}! ${name} exhibits extraordinary academic excellence, discipline, and peer leadership. A true standard-bearer.`;
+  } else if (posNum > 1 && posNum <= 3 && totalStudents >= 5) {
+    teacherComment = `Superb achievement finishing ${posNum}${posNum === 2 ? 'nd' : 'rd'} in class. ${name} exhibits stellar dedication, keen intellect, and strong academic focus.`;
+  } else if (avg >= 80) {
+    teacherComment = `${name} exhibits exceptional academic discipline, stellar analytical focus, and commendable classroom leadership. A pleasure to teach.`;
+  } else if (avg >= 70) {
+    teacherComment = `A very good and dedicated performance by ${name}. Demonstrates high curiosity and consistent class engagement. Keep striving for distinction.`;
+  } else if (avg >= 60) {
+    teacherComment = `${name} has shown steady academic progress. With more systematic daily revision in numerical and technical subjects, higher grades are within reach.`;
+  } else if (avg >= 50) {
+    teacherComment = `A fair term's effort by ${name}. However, greater consistency in homework completion and active classroom participation is strongly advised.`;
+  } else {
+    teacherComment = `${name}'s academic output this term fell below standard expectations. Urgent remedial coaching and closer supervision of evening study hours is necessary.`;
+  }
+
+  if (attendance && attendance.opened && attendance.present) {
+    const rate = attendance.present / attendance.opened;
+    if (rate < 0.75) {
+      teacherComment += ` Note: Irregular school attendance (${attendance.present}/${attendance.opened} days) significantly hindered optimal learning continuity.`;
+    }
+  }
+
+  let principalComment = '';
+  let promotionStatus = avg >= 50 ? 'PROMOTED TO NEXT CLASS' : 'PROMOTED ON PROBATION';
+  if (avg >= 75 || (posNum >= 1 && posNum <= 3 && totalStudents >= 5)) {
+    principalComment = `An outstanding, exemplary, and disciplined scholar. A proud credit to Eagle Power Schools. Keep up the sterling academic tempo!`;
+    promotionStatus = 'PROMOTED WITH DISTINCTION';
+  } else if (avg >= 65) {
+    principalComment = `Commendable results with clear evidence of intellectual potential. Maintain this industrious tempo in the coming term.`;
+    promotionStatus = 'PROMOTED TO NEXT CLASS';
+  } else if (avg >= 50) {
+    principalComment = `Promising effort with evident room for substantial improvement. Encouraged to aim higher in the subsequent academic session.`;
+    promotionStatus = 'PROMOTED TO NEXT CLASS';
+  } else {
+    principalComment = `Academic performance requires urgent intervention. Mandatory holiday clinic attendance and parent-teacher conference strongly required.`;
+    promotionStatus = 'REPEAT CLASS / REMEDIAL CLINIC';
+  }
+
+  return { teacher_comment: teacherComment, principal_comment: principalComment, promotion_status: promotionStatus };
+}
+
+// Form-teacher test shared by the report-card routes: the class's recorded
+// class_teacher_id, or a form_responsibility that names the class (the same
+// matching the marks/batch route applies).
+function isClassFormTeacher(staffRec, cls) {
+  if (!staffRec || !cls) return false;
+  if (cls.class_teacher_id && String(cls.class_teacher_id) === String(staffRec.id)) return true;
+  const resp = (staffRec.form_responsibility || '').toUpperCase();
+  if (!resp) return false;
+  const cleanCls = (cls.name || '').toUpperCase().replace(/\s+/g, '');
+  return (cleanCls.includes('SS2') && resp.includes('SSS2')) ||
+    (cleanCls.includes('SS1') && resp.includes('SSS1')) ||
+    (cleanCls.includes('SS3') && resp.includes('SSS3')) ||
+    (cleanCls.includes('JSS1') && resp.includes('JSS1')) ||
+    (cleanCls.includes('JSS2') && resp.includes('JSS2')) ||
+    (cleanCls.includes('JSS3') && resp.includes('JSS3')) ||
+    (cleanCls.includes('PRIMARY') && resp.includes(cleanCls.replace('PRIMARY', 'BASIC '))) ||
+    (cleanCls.includes('NURSERY') && resp.includes(cleanCls.replace('NURSERY', 'NURSERY ')));
+}
+
+function findStaffForUser(dbData, user) {
+  return (dbData.staff || []).find(s =>
+    (user?.reference_id && (s.staff_no || '').toUpperCase() === String(user.reference_id).toUpperCase()) ||
+    (user?.full_name && (s.name || '').toLowerCase() === String(user.full_name).toLowerCase())
+  ) || null;
+}
+
+function extractPortalToken(request) {
+  const authHeader = request.headers.get('Authorization') || '';
+  const cookieHeader = request.headers.get('Cookie') || '';
+  const cookieToken = cookieHeader.split(';').map(c => c.trim()).find(c => c.startsWith('eagle_session='))?.split('=')[1];
+  return (authHeader.replace(/^Bearer\s+/i, '').trim()) || cookieToken || '';
+}
+
+// Report extras (remarks, traits, template choice) merged from the baseline
+// and the D1-backed report_extras_store; store rows win. Keyed by
+// student|session|term so one term's remarks never leak onto another term.
+async function loadReportExtras(env, dbData) {
+  const merged = [...(dbData.report_extras || [])];
+  const idx = new Map(merged.map((r, i) => [`${r.student_id}|${r.session}|${r.term}`, i]));
+  const storeMap = await loadStoreMap(env, 'report_extras_store');
+  for (const row of storeMap.values()) {
+    if (row.deleted || !row.data) continue;
+    const key = `${row.data.student_id}|${row.data.session}|${row.data.term}`;
+    if (idx.has(key)) merged[idx.get(key)] = row.data;
+    else { idx.set(key, merged.length); merged.push(row.data); }
+  }
+  return merged;
 }
 
 function toOrdinal(n) {
@@ -3411,8 +3607,8 @@ async function handleRequest(context, dbData) {
   if (path === '/api/exams/class-sheet') {
     const classId = url.searchParams.get('class_id') || '2';
     const subjectId = url.searchParams.get('subject_id') || '1';
-    const session = url.searchParams.get('session') || '2026/2027';
-    const term = url.searchParams.get('term') || 'Second Term';
+    const session = url.searchParams.get('session') || dbData.system?.current_session || '2026/2027';
+    const term = url.searchParams.get('term') || dbData.system?.current_term || 'First Term';
 
     const cls = (dbData.classes || []).find(c => String(c.id) === String(classId)) || { id: classId, name: 'JSS2', division: 'Junior College' };
     const classStudents = (dbData.students || []).filter(s => String(s.class_id) === String(classId));
@@ -3475,7 +3671,7 @@ async function handleRequest(context, dbData) {
   }
 
   if (path === '/api/exams/marks/batch' && method === 'POST') {
-    const { subject_id, class_id, session = '2026/2027', term = 'Second Term', entries = [] } = body;
+    const { subject_id, class_id, session = dbData.system?.current_session || '2026/2027', term = dbData.system?.current_term || 'First Term', entries = [] } = body;
 
     // Academic Permission Verification for Teachers
     const authHeader = request.headers.get('Authorization') || '';
@@ -3564,7 +3760,7 @@ async function handleRequest(context, dbData) {
           String(m.student_id) === String(entry.student_id) &&
           String(m.subject_id) === String(subject_id)
         );
-        const scores = computeEntryScores(scheme, entry);
+        const scores = computeEntryScores(scheme, entry, schemeCls?.division);
         const record = {
           id: existingIdx >= 0 ? dbData.marks[existingIdx].id : dbData.marks.length + 1,
           student_id: entry.student_id,
@@ -3599,10 +3795,22 @@ async function handleRequest(context, dbData) {
   }
 
   if (path === '/api/exams/report-extras' && method === 'POST') {
+    // Saving official remarks requires a signed-in staff account; teachers
+    // may only write for their own form class. Saves persist to the
+    // D1-backed report_extras_store - before this fix they lived only in
+    // the isolate's memory and vanished when it recycled.
+    const extrasUser = resolveTokenUser(dbData, extractPortalToken(request));
+    if (!extrasUser) {
+      return jsonResponse({ success: false, message: 'Authentication required.' }, 401);
+    }
+    if (!['teacher', 'admin', 'superadmin'].includes(extrasUser.role)) {
+      return jsonResponse({ success: false, message: 'Only teachers and school leadership can save report remarks.' }, 403);
+    }
+
     const {
       student_id,
-      session = '2026/2027',
-      term = 'First Term',
+      session = dbData.system?.current_session || '2026/2027',
+      term = dbData.system?.current_term || 'First Term',
       attendance,
       traits,
       psychomotor,
@@ -3617,34 +3825,50 @@ async function handleRequest(context, dbData) {
       return jsonResponse({ success: false, message: 'student_id is required' }, 400);
     }
 
+    const extrasStudent = (dbData.students || []).find(s => String(s.id) === String(student_id));
+    if (!extrasStudent) {
+      return jsonResponse({ success: false, message: 'Student not found.' }, 404);
+    }
+
+    if (extrasUser.role === 'teacher') {
+      const classesMerged = mergeStoredRecords(dbData.classes || [], await loadStoreMap(env, 'classes_store'));
+      const studentClass = classesMerged.find(c => String(c.id) === String(extrasStudent.class_id));
+      if (!isClassFormTeacher(findStaffForUser(dbData, extrasUser), studentClass)) {
+        return jsonResponse({ success: false, message: 'Access denied: report remarks are limited to the class form teacher and school leadership.' }, 403);
+      }
+    }
+
+    const allExtras = await loadReportExtras(env, dbData);
     if (!dbData.report_extras) dbData.report_extras = [];
-    const existingIdx = dbData.report_extras.findIndex(re => 
-      String(re.student_id) === String(student_id) && 
-      re.session === session && 
+    const existingIdx = allExtras.findIndex(re =>
+      String(re.student_id) === String(student_id) &&
+      re.session === session &&
       re.term === term
     );
+    const existingRow = existingIdx >= 0 ? allExtras[existingIdx] : null;
 
     const record = {
-      id: existingIdx >= 0 ? dbData.report_extras[existingIdx].id : dbData.report_extras.length + 1,
+      id: existingRow ? existingRow.id : `${student_id}|${session}|${term}`,
       student_id,
       session,
       term,
-      attendance: attendance !== undefined ? attendance : (existingIdx >= 0 ? dbData.report_extras[existingIdx].attendance : null),
-      traits: traits !== undefined ? traits : (existingIdx >= 0 ? dbData.report_extras[existingIdx].traits : null),
-      psychomotor: psychomotor !== undefined ? psychomotor : (existingIdx >= 0 ? dbData.report_extras[existingIdx].psychomotor : null),
-      teacher_comment: teacher_comment !== undefined ? teacher_comment : (existingIdx >= 0 ? dbData.report_extras[existingIdx].teacher_comment : null),
-      principal_comment: principal_comment !== undefined ? principal_comment : (existingIdx >= 0 ? dbData.report_extras[existingIdx].principal_comment : null),
-      next_term_resumption: next_term_resumption || (existingIdx >= 0 ? dbData.report_extras[existingIdx].next_term_resumption : null),
-      promotion_status: promotion_status || (existingIdx >= 0 ? dbData.report_extras[existingIdx].promotion_status : null),
-      template: template || (existingIdx >= 0 ? dbData.report_extras[existingIdx].template : null),
+      attendance: attendance !== undefined ? attendance : (existingRow ? existingRow.attendance : null),
+      traits: traits !== undefined ? traits : (existingRow ? existingRow.traits : null),
+      psychomotor: psychomotor !== undefined ? psychomotor : (existingRow ? existingRow.psychomotor : null),
+      teacher_comment: teacher_comment !== undefined ? teacher_comment : (existingRow ? existingRow.teacher_comment : null),
+      principal_comment: principal_comment !== undefined ? principal_comment : (existingRow ? existingRow.principal_comment : null),
+      next_term_resumption: next_term_resumption || (existingRow ? existingRow.next_term_resumption : null),
+      promotion_status: promotion_status || (existingRow ? existingRow.promotion_status : null),
+      template: template || (existingRow ? existingRow.template : null),
       updated_at: new Date().toISOString()
     };
 
-    if (existingIdx >= 0) {
-      dbData.report_extras[existingIdx] = record;
-    } else {
-      dbData.report_extras.push(record);
-    }
+    await persistMutation(env, 'report_extras_store', `${student_id}|${session}|${term}`, record);
+    const memIdx = dbData.report_extras.findIndex(re =>
+      String(re.student_id) === String(student_id) && re.session === session && re.term === term
+    );
+    if (memIdx >= 0) dbData.report_extras[memIdx] = record;
+    else dbData.report_extras.push(record);
 
     return jsonResponse({
       success: true,
@@ -3653,110 +3877,368 @@ async function handleRequest(context, dbData) {
   }
 
   if (path.startsWith('/api/exams/report-card/')) {
+    // Reference contract (server/src/routes/exams.js): a signed-in account is
+    // required; students see only their own card, parents only their wards',
+    // teachers only their form class. Session/term default to the school's
+    // CURRENT session/term from system settings (previously hardcoded to
+    // Second Term, which silently emptied every card during First Term). A
+    // term with no marks is a 404 with a clear message, and the response
+    // carries BOTH report_card and standard_report in the exact shapes
+    // PortalDashboard and the report templates render - the old edge shape
+    // (no school_info, no standard_report) is what crashed the page.
     const admNo = path.split('/')[4] || '';
     const cleanAdmNo = decodeURIComponent(admNo).trim().toUpperCase();
-    const student = (dbData.students || []).find(s => (s.admission_no || '').toUpperCase() === cleanAdmNo)
-      || (dbData.students || []).find(s => String(s.id) === cleanAdmNo);
 
-    if (!student) {
-      return jsonResponse({ success: false, message: 'Student report card not found.' }, 404);
+    const authUser = resolveTokenUser(dbData, extractPortalToken(request));
+    if (!authUser) {
+      return jsonResponse({ success: false, message: 'Authentication required.' }, 401);
     }
 
-    const rcSession = url.searchParams.get('session') || '2026/2027';
-    const rcTerm = url.searchParams.get('term') || 'Second Term';
-    const allMarks = await loadMergedMarks(env, dbData);
-    const seenMarkKeys = new Set();
-    const studentMarks = allMarks.filter(m => {
-      if (String(m.student_id) !== String(student.id)) return false;
-      if (String(m.session || '2026/2027') !== rcSession) return false;
-      if (String(m.term || 'Second Term') !== rcTerm) return false;
-      const markKey = `${m.subject_id}|${m.session || ''}|${m.term || ''}`;
-      if (seenMarkKeys.has(markKey)) return false;
-      seenMarkKeys.add(markKey);
-      return true;
-    });
-    const subjectsList = dbData.subjects || [];
+    if (authUser.role === 'student') {
+      const selfAdm = (authUser.reference_id || authUser.username || '').toUpperCase();
+      if (selfAdm !== cleanAdmNo) {
+        return jsonResponse({ success: false, message: 'Students can only view their own report card.' }, 403);
+      }
+    }
 
-    const classmateIds = new Set((dbData.students || []).filter(s2 => String(s2.class_id) === String(student.class_id)).map(s2 => String(s2.id)));
-    const grades = studentMarks.map((m) => {
-      const sub = subjectsList.find(s2 => String(s2.id) === String(m.subject_id)) || { id: m.subject_id, name: 'Subject ' + m.subject_id, code: 'SUB' };
-      const ca = m.ca_score !== undefined && m.ca_score !== null ? m.ca_score : 0;
-      const exam = m.exam_score !== undefined && m.exam_score !== null ? m.exam_score : 0;
-      const total = m.total_score !== undefined && m.total_score !== null ? m.total_score : ca + exam;
-      const peers = allMarks.filter(x => String(x.subject_id) === String(m.subject_id) && String(x.session || '2026/2027') === rcSession && String(x.term || 'Second Term') === rcTerm && classmateIds.has(String(x.student_id)));
+    const student = (dbData.students || []).find(s => (s.admission_no || '').toUpperCase() === cleanAdmNo)
+      || (dbData.students || []).find(s => String(s.id) === cleanAdmNo);
+    if (!student) {
+      return jsonResponse({ success: false, message: `Student with admission number ${admNo} not found.` }, 404);
+    }
+
+    if (authUser.role === 'parent') {
+      const userDigits = (authUser.username || '').replace(/\D/g, '');
+      const last10 = userDigits.length >= 7 ? userDigits.slice(-10) : '___none___';
+      const userEmail = (authUser.email || '').trim().toLowerCase();
+      const guardianDigits = (student.guardian_phone || '').replace(/\D/g, '');
+      const wardOk = (guardianDigits && last10 !== '___none___' && guardianDigits.endsWith(last10))
+        || (userEmail && (student.guardian_email || '').trim().toLowerCase() === userEmail)
+        || (authUser.reference_id || '').trim().toUpperCase() === cleanAdmNo;
+      if (!wardOk) {
+        return jsonResponse({ success: false, message: 'Access denied: Not your registered ward.' }, 403);
+      }
+    }
+
+    const classesMerged = mergeStoredRecords(dbData.classes || [], await loadStoreMap(env, 'classes_store'));
+    const subjectsMerged = mergeStoredRecords(dbData.subjects || [], await loadStoreMap(env, 'subjects_store'));
+    const rcClass = classesMerged.find(c => String(c.id) === String(student.class_id)) || null;
+    const division = rcClass?.division || student.division || '';
+
+    if (authUser.role === 'teacher') {
+      if (!isClassFormTeacher(findStaffForUser(dbData, authUser), rcClass)) {
+        return jsonResponse({ success: false, message: 'Access denied: report cards and whole-class report actions are limited to your assigned class.' }, 403);
+      }
+    }
+
+    const rcSession = url.searchParams.get('session') || dbData.system?.current_session || '2026/2027';
+    const rcTerm = url.searchParams.get('term') || dbData.system?.current_term || 'First Term';
+    const allMarks = await loadMergedMarks(env, dbData);
+    const markTotal = (m) => (m.total_score !== undefined && m.total_score !== null)
+      ? Number(m.total_score) || 0
+      : (Number(m.ca_score) || 0) + (Number(m.exam_score) || 0);
+    const termMarksOf = (sid) => allMarks.filter(m =>
+      String(m.student_id) === String(sid) &&
+      String(m.session || '2026/2027') === rcSession &&
+      String(m.term || 'First Term') === rcTerm
+    );
+    const subjectOf = (mid) => subjectsMerged.find(s2 => String(s2.id) === String(mid))
+      || { id: mid, name: 'Subject ' + mid, code: 'SUB', category: '' };
+
+    const studentMarks = termMarksOf(student.id)
+      .sort((a, b) => String(subjectOf(a.subject_id).name).localeCompare(String(subjectOf(b.subject_id).name)));
+
+    if (studentMarks.length === 0) {
+      return jsonResponse({
+        success: false,
+        message: `No examination results compiled yet for ${student.first_name} ${student.last_name} in ${rcSession} (${rcTerm}).`
+      }, 404);
+    }
+
+    // Class ranking, reference rules: only pupils with a COMPLETE set of
+    // subjects for the term are ranked; equal averages share a rank.
+    const classmates = (dbData.students || []).filter(s2 =>
+      String(s2.class_id) === String(student.class_id) && Number(s2.is_active ?? 1) !== 0);
+    const classmateIds = new Set(classmates.map(s2 => String(s2.id)));
+    const termMarksByStudent = new Map();
+    for (const cid of classmateIds) termMarksByStudent.set(cid, termMarksOf(cid));
+    const subjectCount = new Set([...termMarksByStudent.values()].flatMap(ms => ms.map(m => String(m.subject_id)))).size;
+    const completeAverages = [...termMarksByStudent.entries()]
+      .filter(([, ms]) => subjectCount > 0 && new Set(ms.map(m => String(m.subject_id))).size === subjectCount)
+      .map(([cid, ms]) => ({ cid, average: ms.reduce((a, m) => a + markTotal(m), 0) / ms.length }))
+      .sort((a, b) => b.average - a.average || (a.cid < b.cid ? -1 : 1));
+    const ranks = new Map();
+    let prevAvg = null, prevRank = 0;
+    completeAverages.forEach((row, i) => {
+      const rank = row.average === prevAvg ? prevRank : i + 1;
+      ranks.set(row.cid, rank);
+      prevAvg = row.average; prevRank = rank;
+    });
+    const rankableCount = completeAverages.length;
+    const myPosition = ranks.get(String(student.id)) ?? null;
+
+    // Per-subject positions among classmates (same tie rule).
+    const subjectRankOf = (subjectId) => {
+      const rows = [...termMarksByStudent.entries()]
+        .map(([cid, ms]) => {
+          const m = ms.find(x => String(x.subject_id) === String(subjectId));
+          return m ? { cid, total: markTotal(m) } : null;
+        })
+        .filter(Boolean)
+        .sort((a, b) => b.total - a.total || (a.cid < b.cid ? -1 : 1));
+      let pScore = null, pRank = 0;
+      for (let i = 0; i < rows.length; i++) {
+        const rank = rows[i].total === pScore ? pRank : i + 1;
+        if (rows[i].cid === String(student.id)) return rank;
+        pScore = rows[i].total; pRank = rank;
+      }
+      return null;
+    };
+
+    const scale = getScaleForDivision(division);
+    const gradedMarks = studentMarks.map(m => {
+      const total = markTotal(m);
+      const g = gradeForDivision(total, division);
+      return { mark: m, total, grade: g.grade, remark: g.remark, gpa: g.gpa, isPass: g.isPass };
+    });
+    const totalObtained = gradedMarks.reduce((a, g) => a + g.total, 0);
+    const average = parseFloat((totalObtained / gradedMarks.length).toFixed(1));
+    const topGrade = scale.grades[0];
+
+    // Real attendance from the stored class registers.
+    const attRecords = await loadClassAttendance(env, student.class_id);
+    const attOpened = new Set(attRecords.map(r => r.date)).size;
+    const myAtt = attRecords.filter(r => String(r.student_id) === String(student.id));
+    const attPresent = myAtt.filter(r => String(r.status).toLowerCase() === 'present').length;
+    const attAbsent = myAtt.filter(r => String(r.status).toLowerCase() === 'absent').length;
+    const attendance = { opened: attOpened, present: attPresent, absent: attAbsent };
+
+    const allExtras = await loadReportExtras(env, dbData);
+    const extraRow = allExtras.find(re =>
+      String(re.student_id) === String(student.id) && re.session === rcSession && re.term === rcTerm
+    ) || null;
+    const parseExtrasJson = (v) => {
+      if (v === null || v === undefined) return null;
+      if (typeof v === 'object') return v;
+      try { return JSON.parse(v); } catch { return null; }
+    };
+    // Traits and psychomotor are shown ONLY when a teacher actually entered
+    // them (the reference filled invented default scores; an official card
+    // must not carry ratings nobody gave).
+    const traits = parseExtrasJson(extraRow?.traits);
+    const psychomotor = parseExtrasJson(extraRow?.psychomotor);
+    const nextTermResumption = extraRow?.next_term_resumption || null;
+    const chosenTemplate = extraRow?.template || 'ELITE';
+
+    const generated = generateReportComments({
+      firstName: student.first_name,
+      average,
+      position: myPosition,
+      classSize: rankableCount,
+      attendance
+    });
+    const teacherComment = extraRow?.teacher_comment || generated.teacher_comment;
+    const principalComment = extraRow?.principal_comment || generated.principal_comment;
+
+    // Annual progression across the session's three terms.
+    const TERMS = ['First Term', 'Second Term', 'Third Term'];
+    const sessionMarks = allMarks.filter(m =>
+      String(m.student_id) === String(student.id) && String(m.session || '2026/2027') === rcSession);
+    const annualGroup = {};
+    for (const m of sessionMarks) {
+      const name = subjectOf(m.subject_id).name;
+      if (!annualGroup[name]) annualGroup[name] = {};
+      annualGroup[name][m.term || 'First Term'] = markTotal(m);
+    }
+    const subjectsAnnualMatrix = Object.keys(annualGroup).sort().map(subName => {
+      const termsObj = annualGroup[subName];
+      const t1 = termsObj['First Term'] !== undefined ? termsObj['First Term'] : null;
+      const t2 = termsObj['Second Term'] !== undefined ? termsObj['Second Term'] : null;
+      const t3 = termsObj['Third Term'] !== undefined ? termsObj['Third Term'] : null;
+      const valids = [t1, t2, t3].filter(v => v !== null);
+      const annualAvg = valids.length ? parseFloat((valids.reduce((a, b) => a + b, 0) / valids.length).toFixed(1)) : 0;
+      const g = gradeForDivision(annualAvg, division);
+      return { subject: subName, term1: t1, term2: t2, term3: t3, annual_average: annualAvg, annual_grade: g.grade, annual_remark: g.remark };
+    });
+    const expectedAnnualSubjects = new Set(
+      allMarks.filter(m => classmateIds.has(String(m.student_id)) && String(m.session || '2026/2027') === rcSession)
+        .map(m => String(m.subject_id))
+    ).size;
+    const annualComplete = expectedAnnualSubjects > 0
+      && subjectsAnnualMatrix.length === expectedAnnualSubjects
+      && subjectsAnnualMatrix.every(item => item.term1 !== null && item.term2 !== null && item.term3 !== null);
+    const annualCumulativeAverage = subjectsAnnualMatrix.length
+      ? parseFloat((subjectsAnnualMatrix.reduce((a, b) => a + b.annual_average, 0) / subjectsAnnualMatrix.length).toFixed(1))
+      : average;
+    const isFinalTerm = rcTerm === 'Third Term' || rcTerm === '3rd Term';
+    const annualPromotion = (isFinalTerm && !annualComplete)
+      ? { status: 'IN_PROGRESS', decision_label: 'PENDING COMPLETE ANNUAL RESULTS', recommendation: 'Promotion will be decided after all three terms are recorded for every subject.', color: 'blue' }
+      : getPromotionDecision(annualCumulativeAverage, rcTerm);
+
+    const grades = gradedMarks.map(({ mark: m, total, grade, remark }) => {
+      const sub = subjectOf(m.subject_id);
+      const peers = [...termMarksByStudent.values()]
+        .map(ms => ms.find(x => String(x.subject_id) === String(m.subject_id)))
+        .filter(Boolean);
       return {
         subject_id: sub.id,
         subject_name: sub.name,
         subject_code: sub.code,
-        ca_score: ca,
+        ca_score: m.ca_score !== undefined && m.ca_score !== null ? m.ca_score : 0,
         ca1_score: m.ca1_score !== undefined ? m.ca1_score : null,
         ca2_score: m.ca2_score !== undefined ? m.ca2_score : null,
-        exam_score: exam,
+        exam_score: m.exam_score !== undefined && m.exam_score !== null ? m.exam_score : 0,
         total_score: total,
-        grade: m.grade || gradeForTotal(total).grade,
-        remark: m.remark || gradeForTotal(total).remark,
-        class_average: peers.length ? Math.round((peers.reduce((a, x) => a + (x.total_score || 0), 0) / peers.length) * 100) / 100 : total
+        grade,
+        remark,
+        class_average: peers.length ? Math.round((peers.reduce((a, x) => a + markTotal(x), 0) / peers.length) * 100) / 100 : total
       };
     });
 
-    const extraRow = (dbData.report_extras || []).find(re => 
-      String(re.student_id) === String(student.id)
-    );
+    const scoresMap = {};
+    for (const { mark: m, total, grade, remark } of gradedMarks) {
+      const sub = subjectOf(m.subject_id);
+      const pos = subjectRankOf(m.subject_id);
+      scoresMap[sub.name] = {
+        ca1: m.ca1_score !== undefined && m.ca1_score !== null ? m.ca1_score : null,
+        ca2: m.ca2_score !== undefined && m.ca2_score !== null ? m.ca2_score : null,
+        project: m.project_score !== undefined && m.project_score !== null ? m.project_score : null,
+        ca: m.ca_score !== undefined && m.ca_score !== null ? m.ca_score : 0,
+        exam: m.exam_score !== undefined && m.exam_score !== null ? m.exam_score : 0,
+        total,
+        grade,
+        remark,
+        position: pos !== null ? toOrdinal(pos) : '—'
+      };
+    }
 
-    const totalScore = grades.reduce((sum, g) => sum + (g.total_score || 0), 0);
-    const avgScore = grades.length > 0 ? Math.round(totalScore / grades.length) : 0;
-
-    // Real class position: rank this student's average among classmates with marks
-    const classmateAverages = [...classmateIds].map(cid => {
-      const cm = allMarks.filter(x => String(x.student_id) === cid && String(x.session || '2026/2027') === rcSession && String(x.term || 'Second Term') === rcTerm);
-      return cm.length ? cm.reduce((a, x) => a + (x.total_score || 0), 0) / cm.length : null;
-    }).filter(v => v !== null).sort((a, b) => b - a);
-    const myAverage = grades.length ? totalScore / grades.length : null;
-    const positionInClass = myAverage !== null ? toOrdinal(classmateAverages.filter(a => a > myAverage).length + 1) : null;
-    // Real attendance from the stored registers for this student's class
-    const attRecords = await loadClassAttendance(env, student.class_id);
-    const schoolDaysOpened = new Set(attRecords.map(r => r.date)).size;
-    const myAtt = attRecords.filter(r => String(r.student_id) === String(student.id));
-    const daysPresent = myAtt.filter(r => String(r.status).toLowerCase() === 'present').length;
-    const daysAbsent = myAtt.filter(r => String(r.status).toLowerCase() === 'absent').length;
-    const rcClass = (dbData.classes || []).find(c => String(c.id) === String(student.class_id));
+    const ordinalOrDash = (n) => (n === null || n === undefined ? '—' : toOrdinal(n));
+    const fullName = `${student.first_name} ${student.last_name}`;
 
     return jsonResponse({
       success: true,
       report_card: {
+        school_info: {
+          name: 'Eagle Power Schools',
+          motto: 'Love, Truth & Service',
+          campus_address: '2 & 9 Amikwo Road, Awka, Awka-South LGA, Anambra State',
+          government_approval: 'Anambra State Ministry of Education Approved',
+          contact_phone: '+234 803 542 8910',
+          official_email: 'admissions@eaglepowerschools.com.ng',
+          crest_url: '/assets/official-logo.jpg'
+        },
+        academic_period: {
+          session: rcSession,
+          term: rcTerm,
+          next_term_resumption: nextTermResumption
+        },
         student: {
           id: student.id,
           admission_no: student.admission_no,
+          full_name: fullName,
           first_name: student.first_name,
           last_name: student.last_name,
+          gender: student.gender || '',
+          class: rcClass?.name || student.class_name || '',
           class_name: rcClass?.name || student.class_name || '',
-          division: rcClass?.division || student.division || '',
-          photo_url: student.photo_url || null
+          division: division,
+          section: student.section_name || student.section || '',
+          photo_url: student.photo_url || student.passport_photo || null
         },
-        session: rcSession,
-        term: rcTerm,
-        academic_records: grades,
-        summary: {
-          total_score: totalScore,
-          average_score: avgScore,
-          position_in_class: positionInClass,
-          total_students_in_class: classmateIds.size,
-          decision: grades.length === 0 ? 'NO RESULT' : (avgScore >= 50 ? 'PROMOTED / PASS' : avgScore >= 40 ? 'PASS ON TRIAL' : 'REPEAT ADVISED')
+        performance_summary: {
+          total_subjects: gradedMarks.length,
+          total_obtained: totalObtained,
+          total_obtainable: gradedMarks.length * 100,
+          average_percentage: average,
+          class_position: ordinalOrDash(myPosition),
+          class_size: rankableCount,
+          total_enrolled: classmates.length,
+          distinctions: gradedMarks.filter(g => g.grade === topGrade.grade).length,
+          credits: gradedMarks.filter(g => g.gpa >= 2 && g.grade !== topGrade.grade).length,
+          passes: gradedMarks.filter(g => g.isPass && g.gpa < 2).length,
+          fails: gradedMarks.filter(g => !g.isPass).length
         },
+        subjects: gradedMarks.map(({ mark: m, total, grade, remark }) => {
+          const sub = subjectOf(m.subject_id);
+          return {
+            subject_name: sub.name,
+            subject_code: sub.code,
+            category: sub.category || '',
+            ca_score: m.ca_score !== undefined && m.ca_score !== null ? m.ca_score : 0,
+            exam_score: m.exam_score !== undefined && m.exam_score !== null ? m.exam_score : 0,
+            total_score: total,
+            grade,
+            remark
+          };
+        }),
         attendance: {
-          days_school_opened: schoolDaysOpened,
-          days_present: daysPresent,
-          days_absent: daysAbsent
+          days_school_opened: attOpened,
+          days_present: attPresent,
+          days_absent: attAbsent
         },
         comments: {
-          form_teacher: extraRow?.teacher_comment || '',
-          principal: extraRow?.principal_comment || ''
+          form_teacher: teacherComment,
+          principal: principalComment
         },
         evaluations: {
-          principal_remark: extraRow?.principal_comment || '',
-          teacher_remark: extraRow?.teacher_comment || '',
-          affective_traits: extraRow?.traits || null
+          principal_remark: principalComment,
+          teacher_remark: teacherComment,
+          affective_traits: traits,
+          psychomotor
         }
+      },
+      standard_report: {
+        school: {
+          name: 'Eagle Power Schools',
+          motto: 'Love, Truth & Service',
+          address: '2 & 9 Amikwo Road, Awka, Awka-South LGA, Anambra State',
+          session: rcSession,
+          term: rcTerm,
+          principal: 'Revd Nnamdi Nathaniel',
+          contact: '+234 803 542 8910',
+          email: 'info@eaglepowerschools.com.ng',
+          logoUrl: '/assets/official-logo.jpg'
+        },
+        student: {
+          id: student.id,
+          name: fullName,
+          admissionNo: student.admission_no,
+          className: rcClass?.name || student.class_name || '',
+          division: division,
+          gender: student.gender === 'Female' ? 'Female' : 'Male',
+          photoUrl: student.photo_url || student.passport_photo || undefined,
+          position: ordinalOrDash(myPosition),
+          classSize: rankableCount,
+          totalEnrolled: classmates.length
+        },
+        scores: scoresMap,
+        annual_progression: {
+          session: rcSession,
+          subjects_matrix: subjectsAnnualMatrix,
+          annual_cumulative_average: annualCumulativeAverage,
+          annual_complete: annualComplete,
+          annual_promotion_status: annualPromotion.status,
+          annual_promotion_decision: annualPromotion.decision_label,
+          annual_promotion_recommendation: annualPromotion.recommendation,
+          annual_promotion_color: annualPromotion.color
+        },
+        extras: {
+          attendance,
+          traits,
+          psychomotor,
+          comments: {
+            teacher: teacherComment,
+            principal: principalComment
+          },
+          promotion: isFinalTerm ? annualPromotion.decision_label : getPromotionDecision(annualCumulativeAverage, rcTerm).decision_label,
+          nextTermBegins: nextTermResumption
+        },
+        template: chosenTemplate,
+        grading_scale: {
+          name: scale.name,
+          code: scale.code
+        },
+        grades: scale.grades
       }
     });
   }

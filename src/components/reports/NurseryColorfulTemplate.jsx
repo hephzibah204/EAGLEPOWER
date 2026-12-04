@@ -113,13 +113,13 @@ export const NurseryColorfulTemplate = ({ data }) => {
         <div>
           <b className="text-amber-800 text-[10px] uppercase block mb-0.5">Teacher's Sweet Words:</b>
           <p className="italic text-slate-700 text-[11px]">
-            "{extras?.comments?.teacher || 'A bright, lively, and joyful child who loves singing rhymes and making friends. Keep shining!'}"
+            "{extras?.comments?.teacher || '—'}"
           </p>
         </div>
         <div>
           <b className="text-amber-800 text-[10px] uppercase block mb-0.5">Head of Early Years:</b>
           <p className="italic text-slate-700 text-[11px]">
-            "{extras?.comments?.principal || 'Wonderful developmental milestones achieved this term. Promoted with pride to the next class!'}"
+            "{extras?.comments?.principal || '—'}"
           </p>
         </div>
       </div>

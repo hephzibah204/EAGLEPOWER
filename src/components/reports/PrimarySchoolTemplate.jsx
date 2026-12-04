@@ -9,7 +9,7 @@ export const PrimarySchoolTemplate = ({ data }) => {
   const totalObtainable = subjectKeys.length * 100;
   const percentage = totalObtainable > 0 ? Number(((totalScoreObtained / totalObtainable) * 100).toFixed(1)) : 0;
 
-  const attendanceObj = extras?.attendance || { opened: 120, present: 116, absent: 4 };
+  const attendanceObj = extras?.attendance || {};
 
   return (
     <div className="bg-[#f0f9ff] w-[21cm] min-h-[29.7cm] p-[0.8cm] font-sans text-slate-800 mx-auto overflow-hidden print:m-0 print:p-[0.6cm] print:shadow-none print:bg-white relative border-[8px] border-sky-400/30 rounded-[2rem]">
@@ -130,7 +130,7 @@ export const PrimarySchoolTemplate = ({ data }) => {
             <div className="flex justify-between border-b border-sky-100 pb-1"><span>Class Participation:</span> <b className="text-sky-700">5 / 5</b></div>
           </div>
           <div className="pt-1 text-[10px] text-slate-600 italic">
-            <b>Teacher's Note:</b> "{extras?.comments?.teacher || 'Bright, well-behaved, and shows great interest in schoolwork.'}"
+            <b>Teacher's Note:</b> "{extras?.comments?.teacher || '—'}"
           </div>
         </div>
 
@@ -139,16 +139,16 @@ export const PrimarySchoolTemplate = ({ data }) => {
             <span className="w-2 h-2 rounded-full bg-amber-500" /> Head Teacher's Remarks
           </h3>
           <p className="text-[11px] font-medium text-slate-700 italic leading-snug">
-            "{extras?.comments?.principal || 'A commendable termly effort. Continue to strive for academic greatness.'}"
+            "{extras?.comments?.principal || '—'}"
           </p>
           <div className="grid grid-cols-2 gap-2 pt-1 text-[10px]">
             <div className="bg-sky-50 rounded-lg p-1.5 text-center">
               <span className="text-[8px] text-slate-400 block uppercase">Attendance</span>
-              <b className="text-sky-800">{attendanceObj.present || 116} / {attendanceObj.opened || 120} Days</b>
+              <b className="text-sky-800">{attendanceObj.present ?? '—'} / {attendanceObj.opened ?? '—'} Days</b>
             </div>
             <div className="bg-sky-50 rounded-lg p-1.5 text-center">
               <span className="text-[8px] text-slate-400 block uppercase">Next Term Begins</span>
-              <b className="text-sky-800">{extras?.nextTermBegins || '2025-04-28'}</b>
+              <b className="text-sky-800">{extras?.nextTermBegins || '—'}</b>
             </div>
           </div>
         </div>

@@ -1,6 +1,13 @@
 import baselineData from '../../src/data/portalDbData.json' with { type: 'json' };
 import { handleHr, passwordHash } from '../_lib/hr.js';
 
+// WhatsApp bot service base URL. The bot runs on the Oracle host; the
+// WHATSAPP_BOT_URL Pages secret/env can override it without a code change.
+function whatsAppBotBase(env) {
+  const fromEnv = env && typeof env.WHATSAPP_BOT_URL === 'string' ? env.WHATSAPP_BOT_URL.trim() : '';
+  return (fromEnv || 'http://141.147.76.111:8080').replace(/\/+$/, '');
+}
+
 // In-Memory Cloudflare Edge State
 let maintenanceMode = {
   enabled: false,
@@ -904,7 +911,7 @@ async function handleRequest(context, dbData) {
       const dispatchPhone = registeredDigits || cleanDigits;
       if (dispatchPhone) {
         try {
-          const dispatchPromise = fetch('https://eaglepower-whatsapp-bot.fly.dev/send-otp', {
+          const dispatchPromise = fetch(`${whatsAppBotBase(env)}/send-otp`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -1619,7 +1626,7 @@ async function handleRequest(context, dbData) {
     const staffCount = (dbData.staff || []).filter(s => s.phone).length || 27;
     let liveHealth = null;
     try {
-      const flyRes = await fetch(`https://eaglepower-whatsapp-bot.fly.dev/health?_t=${Date.now()}`, { signal: AbortSignal.timeout(3000) });
+      const flyRes = await fetch(`${whatsAppBotBase(env)}/health?_t=${Date.now()}`, { signal: AbortSignal.timeout(3000) });
       if (flyRes.ok) liveHealth = await flyRes.json();
     } catch (_) {}
 
@@ -1691,7 +1698,7 @@ async function handleRequest(context, dbData) {
       'Expires': '0'
     };
     try {
-      const flyRes = await fetch(`https://eaglepower-whatsapp-bot.fly.dev/qr?_t=${Date.now()}`, {
+      const flyRes = await fetch(`${whatsAppBotBase(env)}/qr?_t=${Date.now()}`, {
         headers: { 'Cache-Control': 'no-cache' },
         signal: AbortSignal.timeout(4000)
       });
@@ -1715,7 +1722,7 @@ async function handleRequest(context, dbData) {
     const clean = (phone || '').replace(/\D/g, '') || '2349075580671';
 
     try {
-      const flyRes = await fetch('https://eaglepower-whatsapp-bot.fly.dev/pair', {
+      const flyRes = await fetch(`${whatsAppBotBase(env)}/pair`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ phone: clean }),

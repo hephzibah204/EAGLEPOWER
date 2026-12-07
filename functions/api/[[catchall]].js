@@ -3726,6 +3726,21 @@ async function handleRequest(context, dbData) {
   if (path === '/api/exams/marks/batch' && method === 'POST') {
     const { subject_id, class_id, session = dbData.system?.current_session || '2026/2027', term = dbData.system?.current_term || 'First Term', entries = [] } = body;
 
+    // Saving scores requires a signed-in staff account. The Express
+    // reference guards this route with authenticate +
+    // requireRoles('teacher','admin','superadmin'); the edge port dropped
+    // that, so a request with NO token skipped every check below (the
+    // teacher gate only fires for teacher tokens) and wrote marks
+    // unauthenticated. Found while verifying the form-teacher fix,
+    // 2026-12-07. Same gate shape as report-extras.
+    const marksUser = resolveTokenUser(dbData, extractPortalToken(request));
+    if (!marksUser) {
+      return jsonResponse({ success: false, message: 'Authentication required.' }, 401);
+    }
+    if (!['teacher', 'admin', 'superadmin'].includes(marksUser.role)) {
+      return jsonResponse({ success: false, message: 'Only teachers and school leadership can save scores.' }, 403);
+    }
+
     // Academic Permission Verification for Teachers
     const authHeader = request.headers.get('Authorization') || '';
     const cookieHeader = request.headers.get('Cookie') || '';

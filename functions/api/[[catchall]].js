@@ -3746,10 +3746,7 @@ async function handleRequest(context, dbData) {
 
     if (isTeacherUser && teacherUsername) {
       const u = (dbData.users || []).find(u => (u.username || '').toLowerCase() === teacherUsername.toLowerCase());
-      const st = (dbData.staff || []).find(s => 
-        (u?.reference_id && (s.staff_no || '').toUpperCase() === u.reference_id.toUpperCase()) ||
-        (u?.full_name && (s.name || '').toLowerCase() === u.full_name.toLowerCase())
-      );
+      const st = findStaffForUser(dbData, u);
 
       if (st) {
         let effClassId = class_id;
@@ -3758,21 +3755,21 @@ async function handleRequest(context, dbData) {
           if (sObj?.class_id) effClassId = sObj.class_id;
         }
 
-        const cls = (dbData.classes || []).find(c => String(c.id) === String(effClassId));
+        // Form-teacher assignments made in the portal live in the D1
+        // classes_store, NOT in the baseline class list. This gate used
+        // to read the baseline only, with its own older copy of the
+        // form-teacher test that had no SS3 or JSS1 branch at all - so
+        // the SS3 form teacher was told by the banner he had full class
+        // access, then denied on save as a mere subject teacher
+        // (Adaeze's report, 2026-12-07). Merge the store and use the
+        // one shared test, like every other route.
+        const classesMerged = mergeStoredRecords(dbData.classes || [], await loadStoreMap(env, 'classes_store'));
+        const cls = classesMerged.find(c => String(c.id) === String(effClassId));
         const sub = (dbData.subjects || []).find(s => String(s.id) === String(subject_id));
 
         if (cls && sub) {
-          const cleanCls = (cls.name || '').toUpperCase().replace(/\s+/g, '');
-          const isFormTeacher = (cls.class_teacher_id && String(cls.class_teacher_id) === String(st.id)) ||
-            (st.form_responsibility && (
-              (cleanCls.includes('SS2') && st.form_responsibility.toUpperCase().includes('SSS2')) ||
-              (cleanCls.includes('SS1') && st.form_responsibility.toUpperCase().includes('SSS1')) ||
-              (cleanCls.includes('JSS2') && st.form_responsibility.toUpperCase().includes('JSS2')) ||
-              (cleanCls.includes('JSS3') && st.form_responsibility.toUpperCase().includes('JSS3')) ||
-              (cleanCls.includes('PRIMARY') && st.form_responsibility.toUpperCase().includes(cleanCls.replace('PRIMARY', 'BASIC '))) ||
-              (cleanCls.includes('NURSERY') && st.form_responsibility.toUpperCase().includes(cleanCls.replace('NURSERY', 'NURSERY ')))
-            )) ||
-            (st.assigned_class && st.assigned_class.toLowerCase().includes('all') && st.assigned_class.toUpperCase().replace(/\s+/g, '').includes(cleanCls.replace('PRIMARY', 'BASIC')));
+          const isFormTeacher = isClassFormTeacher(st, cls) ||
+            (st.assigned_class && st.assigned_class.toLowerCase().includes('all') && st.assigned_class.toUpperCase().replace(/\s+/g, '').includes((cls.name || '').toUpperCase().replace(/\s+/g, '').replace('PRIMARY', 'BASIC')));
 
           if (!isFormTeacher) {
             // Must be subject teacher matching class & subject

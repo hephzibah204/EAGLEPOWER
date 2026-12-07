@@ -8609,6 +8609,7 @@ export default function PortalDashboard({
                   {reportCardLoading ? (
                     <div className="p-8 text-center text-slate-400 text-xs">Loading official report card dossier...</div>
                   ) : standardReport ? (
+                    <>
                     <div className="flex justify-center bg-slate-950/70 p-4 rounded-3xl border border-slate-800 overflow-x-auto">
                       <div className="bg-white shadow-2xl rounded-2xl overflow-hidden print:shadow-none p-1">
                         {(() => {
@@ -8626,6 +8627,67 @@ export default function PortalDashboard({
                         })()}
                       </div>
                     </div>
+
+                    {/* Behavioural domains: shown and graded right here on the
+                        card screen. Teachers told the school the domains on
+                        the printed card could not be edited and they could
+                        not find where to grade them (Adaeze, 2026-12-07);
+                        the only entry points were in other tabs. */}
+                    <div className="mt-4 p-4 rounded-3xl bg-slate-950 border border-slate-800 text-xs no-print">
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                        <span className="text-[11px] font-black text-amber-400 uppercase tracking-wider">Behavioural Domains on this Card</span>
+                        {(activeRole === 'teacher' || activeRole === 'admin' || activeRole === 'superadmin') && (
+                          <button
+                            onClick={() => {
+                              const sObj = students.find(s => s.admission_no === selectedStudentAdmNo) || { id: standardReport.student?.id, admission_no: selectedStudentAdmNo, first_name: standardReport.student?.name || 'Pupil', last_name: '' };
+                              handleOpenCommentModal(sObj);
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-[11px] flex items-center gap-1.5 shadow"
+                          >
+                            <FileText className="w-3.5 h-3.5" />
+                            <span>Grade Behaviour & Psychomotor</span>
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                          <p className="text-[10px] font-bold text-slate-400 uppercase mb-1.5">Affective Domain</p>
+                          <div className="space-y-1">
+                            {AFFECTIVE_TRAITS.map(([key, label]) => {
+                              const v = Number(standardReport.extras?.traits?.[key]);
+                              return (
+                                <div key={key} className="flex items-center justify-between gap-2 py-0.5 border-b border-slate-800/60">
+                                  <span className="text-slate-300 font-semibold">{label}</span>
+                                  {Number.isFinite(v) && v >= 1 && v <= 5
+                                    ? <span className="text-amber-400 font-black tracking-wider">{'★'.repeat(v)}<span className="text-slate-600">{'★'.repeat(5 - v)}</span></span>
+                                    : <span className="text-slate-500 italic">Not graded</span>}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                        <div>
+                          <p className="text-[10px] font-bold text-slate-400 uppercase mb-1.5">Psychomotor Skills</p>
+                          <div className="space-y-1">
+                            {PSYCHOMOTOR_SKILLS.map(([key, label]) => {
+                              const v = Number(standardReport.extras?.psychomotor?.[key]);
+                              return (
+                                <div key={key} className="flex items-center justify-between gap-2 py-0.5 border-b border-slate-800/60">
+                                  <span className="text-slate-300 font-semibold">{label}</span>
+                                  {Number.isFinite(v) && v >= 1 && v <= 5
+                                    ? <span className="text-amber-400 font-black tracking-wider">{'★'.repeat(v)}<span className="text-slate-600">{'★'.repeat(5 - v)}</span></span>
+                                    : <span className="text-slate-500 italic">Not graded</span>}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                      {(activeRole === 'teacher' || activeRole === 'admin' || activeRole === 'superadmin') && (
+                        <p className="text-[10px] text-slate-500 mt-3">The card itself is the printed document and is not typed on directly. Use the button above to grade the domains and write the remarks; the card updates immediately and prints with your ratings.</p>
+                      )}
+                    </div>
+                    </>
                   ) : studentReportCard ? (
                     <div className="p-6 rounded-3xl bg-slate-950 border border-slate-800 text-xs space-y-5">
                       {/* Crest & Header */}

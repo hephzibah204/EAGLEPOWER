@@ -73,6 +73,15 @@ export const AlQalamClassicTemplate = ({ data }) => {
     return 0;
   };
 
+  // Psychomotor ratings are stored separately from affective traits;
+  // reading only extras.traits here left this whole section blank.
+  const getPsychomotorRating = (key) => {
+    if (extras?.psychomotor && extras.psychomotor[key] !== undefined) {
+      return Number(extras.psychomotor[key]) || 0;
+    }
+    return getTraitRating(key);
+  };
+
   return (
     <div className="bg-white w-[210mm] max-w-[210mm] p-[6mm] box-border font-sans text-slate-800 mx-auto print:m-0 print:shadow-none print:bg-white relative flex flex-col">
       <style>{`
@@ -357,7 +366,7 @@ export const AlQalamClassicTemplate = ({ data }) => {
               </div>
               <div className="p-1 divide-y divide-slate-100 text-[9px] font-bold">
                 {psychomotorSkills.map((s) => {
-                  const rating = getTraitRating(s.key);
+                  const rating = getPsychomotorRating(s.key);
                   return (
                     <div key={s.key} className="flex justify-between py-0.5">
                       <span className="text-slate-700 truncate max-w-[100px]">{s.name}</span>

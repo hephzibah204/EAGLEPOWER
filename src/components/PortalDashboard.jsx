@@ -85,6 +85,7 @@ import { PrimarySchoolTemplate } from './reports/PrimarySchoolTemplate';
 import { NurseryColorfulTemplate } from './reports/NurseryColorfulTemplate';
 import { ClassicProfessionalTemplate } from './reports/ClassicProfessionalTemplate';
 import { AnnualCumulativeTemplate } from './reports/AnnualCumulativeTemplate';
+import { isNurseryReport } from './reports/shared';
 import ExecutiveReportingCockpit from './ExecutiveReportingCockpit';
 import StudentMasterConsole from './superadmin/modules/StudentMasterConsole';
 import CurriculumArchitect from './superadmin/modules/CurriculumArchitect';
@@ -122,6 +123,37 @@ class ReportErrorBoundary extends React.Component {
     return this.props.children;
   }
 }
+
+// Behavioural grading catalogues: the exact trait keys the report card
+// templates print. Affective covers the Classic/AlQalam ten plus the
+// three extra rows on the Cherith card; psychomotor covers both sets.
+// Teachers grade only what they have assessed - anything left ungraded
+// is simply not saved, so the card dashes it instead of inventing a mark.
+const AFFECTIVE_TRAITS = [
+  ['attentiveness', 'Attentiveness'],
+  ['honesty', 'Honesty'],
+  ['neatness', 'Neatness'],
+  ['politeness', 'Politeness'],
+  ['punctuality', 'Punctuality/Assembly'],
+  ['selfControl', 'Self Control/Calmness'],
+  ['obedience', 'Obedience'],
+  ['reliability', 'Reliability'],
+  ['responsibility', 'Sense Of Responsibility'],
+  ['relationship', 'Relationship With Others'],
+  ['attendance', 'Attendance'],
+  ['initiative', 'Initiative'],
+  ['cooperation', 'Cooperation']
+];
+const PSYCHOMOTOR_SKILLS = [
+  ['tools', 'Handling Of Tools'],
+  ['drawing', 'Drawing/Painting'],
+  ['handwriting', 'Handwriting'],
+  ['speaking', 'Public Speaking'],
+  ['speech', 'Speech Fluency'],
+  ['fluency', 'Fluency'],
+  ['sports', 'Sports & Games'],
+  ['club', 'Club/Society']
+];
 
 export default function PortalDashboard({
   isOpen = true,
@@ -708,13 +740,8 @@ export default function PortalDashboard({
   const [commentTargetStudent, setCommentTargetStudent] = useState(null);
   const [teacherCommentText, setTeacherCommentText] = useState('');
   const [principalCommentText, setPrincipalCommentText] = useState('');
-  const [commentTraits, setCommentTraits] = useState({
-    attentiveness: 5,
-    neatness: 5,
-    politeness: 5,
-    punctuality: 5,
-    honesty: 5
-  });
+  const [commentTraits, setCommentTraits] = useState({});
+  const [commentPsychomotor, setCommentPsychomotor] = useState({});
   const [isSavingComment, setIsSavingComment] = useState(false);
   const [commentSuccessMsg, setCommentSuccessMsg] = useState('');
 
@@ -740,23 +767,26 @@ export default function PortalDashboard({
     return `https://wa.me/${clean}?text=${msg}`;
   };
 
-  const handleOpenCommentModal = (student) => {
+  const handleOpenCommentModal = async (student) => {
     setCommentTargetStudent(student);
-    // Pre-fill with what this pupil's card actually carries today (their
-    // saved remarks, or the generated fallback the card prints) so the
-    // teacher reviews real text - never a canned sentence that would be
-    // saved under the teacher's name for every pupil.
-    const loadedCard = (studentReportCard && String(studentReportCard.student?.id) === String(student.id)) ? studentReportCard : null;
+    // Pre-fill ONLY with what this pupil's card actually carries today
+    // (their saved remarks and the ratings a teacher previously entered).
+    // Traits nobody has graded stay ungraded - the old form pre-set every
+    // trait to 5 stars, so saving a comment silently stamped perfect
+    // behaviour ratings the teacher never chose.
+    let loadedCard = (studentReportCard && String(studentReportCard.student?.id) === String(student.id)) ? studentReportCard : null;
+    if (!loadedCard && student.admission_no) {
+      try {
+        const headers = authToken ? { Authorization: `Bearer ${authToken}` } : {};
+        const res = await fetch(`${API_BASE}/exams/report-card/${encodeURIComponent(student.admission_no)}?session=${encodeURIComponent(gradebookSession || '2026/2027')}&term=${encodeURIComponent(gradebookTerm || 'First Term')}`, { headers });
+        const d = await res.json();
+        if (d.success) loadedCard = d.report_card;
+      } catch { /* prefill is best-effort; the form still opens */ }
+    }
     setTeacherCommentText(student.teacher_comment || loadedCard?.evaluations?.teacher_remark || '');
     setPrincipalCommentText(student.principal_comment || loadedCard?.evaluations?.principal_remark || '');
-    setCommentTraits({
-      attentiveness: 5,
-      neatness: 5,
-      politeness: 5,
-      punctuality: 5,
-      honesty: 5,
-      ...((loadedCard?.evaluations?.affective_traits) || {})
-    });
+    setCommentTraits({ ...((loadedCard?.evaluations?.affective_traits) || {}) });
+    setCommentPsychomotor({ ...((loadedCard?.evaluations?.psychomotor) || {}) });
     setCommentSuccessMsg('');
     setIsCommentModalOpen(true);
   };
@@ -771,6 +801,13 @@ export default function PortalDashboard({
         'Content-Type': 'application/json',
         ...(authToken ? { Authorization: `Bearer ${authToken}` } : {})
       };
+      // Only ratings the teacher actually chose are saved; a trait left
+      // on "Not graded" is omitted, so the card dashes it honestly.
+      const gradedOnly = (obj) => Object.fromEntries(
+        Object.entries(obj || {}).filter(([, v]) => Number(v) >= 1 && Number(v) <= 5)
+      );
+      const traitsToSave = gradedOnly(commentTraits);
+      const psychomotorToSave = gradedOnly(commentPsychomotor);
       const res = await fetch(`${API_BASE}/exams/report-extras`, {
         method: 'POST',
         headers,
@@ -780,12 +817,13 @@ export default function PortalDashboard({
           term: gradebookTerm || 'First Term',
           teacher_comment: teacherCommentText,
           principal_comment: principalCommentText || undefined,
-          traits: commentTraits
+          traits: traitsToSave,
+          psychomotor: psychomotorToSave
         })
       });
       const data = await res.json();
       if (res.ok && data.success) {
-        setCommentSuccessMsg('Official remarks & affective domain saved successfully!');
+        setCommentSuccessMsg('Remarks, behaviour & psychomotor ratings saved successfully!');
         if (studentReportCard && String(studentReportCard.student?.id) === String(commentTargetStudent.id)) {
           setStudentReportCard(prev => ({
             ...prev,
@@ -793,12 +831,28 @@ export default function PortalDashboard({
               ...(prev?.evaluations || {}),
               teacher_remark: teacherCommentText,
               principal_remark: principalCommentText || prev?.evaluations?.principal_remark,
-              affective_traits: commentTraits
+              affective_traits: traitsToSave,
+              psychomotor: psychomotorToSave
             },
             comments: {
               ...(prev?.comments || {}),
               form_teacher: teacherCommentText,
               principal: principalCommentText || prev?.comments?.principal
+            }
+          }));
+        }
+        if (standardReport && String(standardReport.student?.id) === String(commentTargetStudent.id)) {
+          setStandardReport(prev => ({
+            ...prev,
+            extras: {
+              ...(prev?.extras || {}),
+              traits: traitsToSave,
+              psychomotor: psychomotorToSave,
+              comments: {
+                ...((prev?.extras || {}).comments || {}),
+                teacher: teacherCommentText,
+                principal: principalCommentText || prev?.extras?.comments?.principal
+              }
             }
           }));
         }
@@ -4886,6 +4940,19 @@ export default function PortalDashboard({
                           </div>
                         </div>
 
+                        <div>
+                          <label className="block text-slate-400 font-bold mb-1">Nursery CA Maximum (total)</label>
+                          <input
+                            type="number"
+                            min="4"
+                            max="60"
+                            value={systemSettings.nursery_ca_max ?? 20}
+                            onChange={(e) => setSystemSettings({ ...systemSettings, nursery_ca_max: e.target.value === '' ? '' : Number(e.target.value) })}
+                            className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-400"
+                          />
+                          <p className="text-[10px] text-slate-500 mt-1">For Nursery, Creche and Pre-Nursery classes only. The total is split evenly between CA1 and CA2, and the exam takes the rest of 100. Default is 20 (CA1 10 + CA2 10, Exam 80). Primary and Secondary keep their standard schemes.</p>
+                        </div>
+
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <div>
                             <label className="block text-slate-400 font-bold mb-1">Next Resumption Date</label>
@@ -6600,10 +6667,10 @@ export default function PortalDashboard({
                                         <button
                                           onClick={() => handleOpenCommentModal(student)}
                                           className="px-2.5 py-1.5 rounded-xl bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-bold text-[11px] flex items-center gap-1 transition-all hover:scale-102"
-                                          title="Write Form Teacher's Official Comment & Evaluate Traits"
+                                          title="Write the form teacher's remark and grade behaviour (affective) & psychomotor skills"
                                         >
                                           <FileText className="w-3 h-3 text-indigo-400" />
-                                          <span>Write Comment</span>
+                                          <span>Comment & Behaviour</span>
                                         </button>
 
                                         {/* View Report Card */}
@@ -8513,9 +8580,11 @@ export default function PortalDashboard({
 
                       <span className="text-slate-400 font-bold ml-1">Template:</span>
                       <select
-                        value={studentSelectedTemplate}
+                        value={isNurseryReport(standardReport) ? 'NURSERY' : studentSelectedTemplate}
                         onChange={(e) => setStudentSelectedTemplate(e.target.value)}
-                        className="bg-indigo-900 border border-indigo-700 text-amber-300 font-bold px-2.5 py-1.5 rounded-xl outline-none"
+                        disabled={isNurseryReport(standardReport)}
+                        title={isNurseryReport(standardReport) ? 'Nursery pupils always use the Nursery template' : undefined}
+                        className="bg-indigo-900 border border-indigo-700 text-amber-300 font-bold px-2.5 py-1.5 rounded-xl outline-none disabled:opacity-60"
                       >
                         <option value="ELITE">Elite Modern (Glass)</option>
                         <option value="CHERITH">Cherith Legacy Standard</option>
@@ -8543,7 +8612,9 @@ export default function PortalDashboard({
                     <div className="flex justify-center bg-slate-950/70 p-4 rounded-3xl border border-slate-800 overflow-x-auto">
                       <div className="bg-white shadow-2xl rounded-2xl overflow-hidden print:shadow-none p-1">
                         {(() => {
-                          switch (studentSelectedTemplate) {
+                          // Nursery pupils always print on the Nursery template,
+                          // whatever design was last selected (Abiodun, 2026-12-07).
+                          switch (isNurseryReport(standardReport) ? 'NURSERY' : studentSelectedTemplate) {
                             case 'CHERITH': return <CherithClassicTemplate data={standardReport} />;
                             case 'ALQALAM': return <AlQalamClassicTemplate data={standardReport} />;
                             case 'PRIMARY': return <PrimarySchoolTemplate data={standardReport} />;
@@ -8635,7 +8706,7 @@ export default function PortalDashboard({
                                 className="px-2 py-0.5 rounded-lg bg-amber-400/10 hover:bg-amber-400/20 text-amber-300 font-bold text-[10px] border border-amber-400/30 flex items-center gap-1"
                               >
                                 <FileText className="w-3 h-3 text-amber-400" />
-                                <span>Edit Comment</span>
+                                <span>Edit Remark & Behaviour</span>
                               </button>
                             )}
                           </div>
@@ -9454,14 +9525,14 @@ export default function PortalDashboard({
         {/* Modal: Teacher's Official Report Card Comment & Affective Traits */}
         {isCommentModalOpen && (
           <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in">
-            <div className="bg-slate-900 rounded-3xl max-w-lg w-full p-6 border border-slate-800 text-left space-y-4 shadow-2xl">
+            <div className="bg-slate-900 rounded-3xl max-w-2xl w-full p-6 border border-slate-800 text-left space-y-4 shadow-2xl max-h-[92vh] overflow-y-auto">
               <div className="flex justify-between items-center">
                 <div className="flex items-center gap-2">
                   <span className="w-8 h-8 rounded-xl bg-amber-400/20 text-amber-400 flex items-center justify-center font-bold">
                     ✍️
                   </span>
                   <div>
-                    <h4 className="text-base font-extrabold text-white">Teacher's Official Terminal Remarks</h4>
+                    <h4 className="text-base font-extrabold text-white">Remarks, Behaviour & Psychomotor Grading</h4>
                     <p className="text-[11px] text-slate-400">
                       {commentTargetStudent?.first_name} {commentTargetStudent?.last_name} ({commentTargetStudent?.admission_no})
                     </p>
@@ -9513,19 +9584,55 @@ export default function PortalDashboard({
 
                 {/* Affective Domain Rating (1 to 5) */}
                 <div>
-                  <label className="block text-slate-300 font-bold mb-1">Affective Domain & Behavioral Rating (1 - 5 Stars)</label>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                    {['attentiveness', 'neatness', 'politeness', 'punctuality', 'honesty'].map(trait => (
-                      <div key={trait} className="p-2 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between">
-                        <span className="capitalize font-bold text-slate-300 text-[11px]">{trait}:</span>
+                  <label className="block text-slate-300 font-bold mb-1">Affective Domain (Behaviour) - grade only what you have assessed</label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {AFFECTIVE_TRAITS.map(([key, label]) => (
+                      <div key={key} className="p-2 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2">
+                        <span className="font-bold text-slate-300 text-[11px]">{label}</span>
                         <select
-                          value={commentTraits[trait] || 5}
+                          value={commentTraits[key] ?? ''}
                           onChange={(e) => {
-                            const val = parseInt(e.target.value);
-                            setCommentTraits(prev => ({ ...prev, [trait]: val }));
+                            const raw = e.target.value;
+                            setCommentTraits(prev => {
+                              const next = { ...prev };
+                              if (raw === '') delete next[key]; else next[key] = parseInt(raw);
+                              return next;
+                            });
                           }}
                           className="bg-slate-900 border border-slate-700 text-amber-400 font-bold px-2 py-1 rounded-lg text-xs"
                         >
+                          <option value="">Not graded</option>
+                          <option value="5">5 ★ (Excellent)</option>
+                          <option value="4">4 ★ (Very Good)</option>
+                          <option value="3">3 ★ (Good)</option>
+                          <option value="2">2 ★ (Fair)</option>
+                          <option value="1">1 ★ (Poor)</option>
+                        </select>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Psychomotor Skills Rating (1 to 5) */}
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Psychomotor Skills - grade only what you have assessed</label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {PSYCHOMOTOR_SKILLS.map(([key, label]) => (
+                      <div key={key} className="p-2 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2">
+                        <span className="font-bold text-slate-300 text-[11px]">{label}</span>
+                        <select
+                          value={commentPsychomotor[key] ?? ''}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            setCommentPsychomotor(prev => {
+                              const next = { ...prev };
+                              if (raw === '') delete next[key]; else next[key] = parseInt(raw);
+                              return next;
+                            });
+                          }}
+                          className="bg-slate-900 border border-slate-700 text-amber-400 font-bold px-2 py-1 rounded-lg text-xs"
+                        >
+                          <option value="">Not graded</option>
                           <option value="5">5 ★ (Excellent)</option>
                           <option value="4">4 ★ (Very Good)</option>
                           <option value="3">3 ★ (Good)</option>
@@ -9551,7 +9658,7 @@ export default function PortalDashboard({
                     className="px-5 py-2 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs flex items-center gap-1.5 shadow"
                   >
                     {isSavingComment ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-                    <span>Save Official Remark</span>
+                    <span>Save Remark & Ratings</span>
                   </button>
                 </div>
               </form>

@@ -480,7 +480,7 @@ export async function runStaffCommScheduler(env) {
 // Durable record stores (D1 tables classes_store / subjects_store / staff_store):
 // each row holds the full merged record as JSON; deleted=1 hides a baseline record.
 // In-memory maps mirror the same contract when the DB binding is absent.
-const memStores = { classes_store: new Map(), subjects_store: new Map(), staff_store: new Map(), marks_store: new Map(), sections_store: new Map(), report_extras_store: new Map() };
+const memStores = { classes_store: new Map(), subjects_store: new Map(), staff_store: new Map(), marks_store: new Map(), sections_store: new Map(), report_extras_store: new Map(), school_settings_store: new Map() };
 
 async function loadStoreMap(env, table) {
   if (env && env.DB) {
@@ -562,11 +562,27 @@ function enrichClassRecord(cls, staffList) {
   };
 }
 
-// Division grading scheme (Abiodun, 2026-11-11): Primary & Nursery classes use
-// CA1 20 + CA2 20 and Exam 60; Secondary (Junior/Senior College) uses CA 30, Exam 70.
-function gradingSchemeForDivision(division) {
+// Division grading schemes. Primary (Abiodun, 2026-11-11): CA1 20 + CA2 20,
+// Exam 60. Secondary: CA1 15 + CA2 15 + Project 15 (CA 30), Exam 70.
+// Nursery (Abiodun, 2026-12-07): its own scheme - the CA total is
+// school-configurable (settings key nursery_ca_max, DEFAULT 20), split
+// evenly across CA1 and CA2, and the exam takes the rest of 100.
+function nurseryCaTotal(settings) {
+  const n = Number(settings?.nursery_ca_max);
+  return Number.isFinite(n) && n >= 4 && n <= 60 ? Math.round(n) : 20;
+}
+function isNurseryDivision(division) {
   const div = (division || '').toLowerCase();
-  const primary = div.includes('primary') || div.includes('basic') || div.includes('nursery') || div.includes('creche') || div.includes('eyfs');
+  return div.includes('nursery') || div.includes('creche') || div.includes('eyfs') || div.includes('pre-nursery') || div.includes('prenursery');
+}
+function gradingSchemeForDivision(division, settings) {
+  const div = (division || '').toLowerCase();
+  if (isNurseryDivision(division)) {
+    const caMax = nurseryCaTotal(settings);
+    const ca1Max = Math.ceil(caMax / 2);
+    return { primary: true, nursery: true, ca1Max, ca2Max: caMax - ca1Max, projectMax: 0, caMax, examMax: 100 - caMax };
+  }
+  const primary = div.includes('primary') || div.includes('basic');
   return primary
     ? { primary: true, ca1Max: 20, ca2Max: 20, projectMax: 0, caMax: 40, examMax: 60 }
     : { primary: false, ca1Max: 15, ca2Max: 15, projectMax: 15, caMax: 30, examMax: 70 };
@@ -1503,6 +1519,21 @@ async function handleRequest(context, dbData) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/$/, '');
   const method = request.method.toUpperCase();
+
+  // School-configurable settings (D1 school_settings_store, row 'school'),
+  // loaded once per isolate and kept current by the settings PUT. Routes
+  // read dbData.school_settings; anything unset falls back to the
+  // baseline system_settings and then to coded defaults.
+  if (!dbData.school_settings) {
+    dbData.school_settings = dbData.system_settings || {};
+    try {
+      const settingsMap = await loadStoreMap(env, 'school_settings_store');
+      const settingsRow = settingsMap.get('school');
+      if (settingsRow && !settingsRow.deleted && settingsRow.data) {
+        dbData.school_settings = { ...(dbData.system_settings || {}), ...settingsRow.data };
+      }
+    } catch { /* coded defaults apply */ }
+  }
 
   // Handle CORS preflight
   if (method === 'OPTIONS') {
@@ -2625,29 +2656,51 @@ async function handleRequest(context, dbData) {
 
   // 6. SuperAdmin System Governance, Backups & WAF Threat Radar
   if (path === '/api/system/settings') {
+    const settingsView = {
+      id: 1,
+      school_name: dbData.system?.name || 'Eagle Power Schools',
+      motto: dbData.system?.motto || 'Love, Truth & Service',
+      current_session: dbData.system?.current_session || '2026/2027',
+      current_term: dbData.system?.current_term || 'First Term',
+      next_resumption_date: dbData.system?.next_resumption_date || '',
+      phone: dbData.system?.admin_contact || '+234 803 359 1058',
+      email: dbData.system?.admin_email || 'adaeze3011@gmail.com',
+      address: dbData.system?.address || '2 & 9 Amikwo Road, Awka, Anambra State',
+      active_report_template: 'classic_british',
+      term_locked: 0,
+      ...(dbData.system_settings || {}),
+      ...(dbData.school_settings || {}),
+      // The one setting that is truly configurable today: the Nursery
+      // division's total CA maximum (default 20). Always present so the
+      // settings form can bind to it.
+      nursery_ca_max: nurseryCaTotal(dbData.school_settings)
+    };
     if (method === 'PUT') {
+      const settingsUser = resolveTokenUser(dbData, extractPortalToken(request));
+      if (!settingsUser) {
+        return jsonResponse({ success: false, message: 'Authentication required.' }, 401);
+      }
+      if (!['admin', 'superadmin'].includes(settingsUser.role)) {
+        return jsonResponse({ success: false, message: 'Only school leadership can change system settings.' }, 403);
+      }
+      const next = { ...(dbData.school_settings || {}) };
+      if (body.nursery_ca_max !== undefined) {
+        const n = Number(body.nursery_ca_max);
+        if (!Number.isFinite(n) || n < 4 || n > 60) {
+          return jsonResponse({ success: false, message: 'Nursery CA maximum must be a number between 4 and 60.' }, 400);
+        }
+        next.nursery_ca_max = Math.round(n);
+      }
+      next.updated_at = new Date().toISOString();
+      await persistMutation(env, 'school_settings_store', 'school', next);
+      dbData.school_settings = next;
       return jsonResponse({
         success: true,
         message: 'Institutional parameters saved successfully.',
-        data: body
+        data: { ...settingsView, ...next, nursery_ca_max: nurseryCaTotal(next) }
       });
     }
-    return jsonResponse({
-      success: true,
-      data: dbData.system_settings || {
-        id: 1,
-        school_name: dbData.system?.name || 'Eagle Power Schools',
-        motto: dbData.system?.motto || 'Love, Truth & Service',
-        current_session: dbData.system?.current_session || '2026/2027',
-        current_term: dbData.system?.current_term || 'Second Term',
-        next_resumption_date: dbData.system?.next_resumption_date || '2025-05-05',
-        phone: dbData.system?.admin_contact || '+234 803 359 1058',
-        email: dbData.system?.admin_email || 'adaeze3011@gmail.com',
-        address: dbData.system?.address || '2 & 9 Amikwo Road, Awka, Anambra State',
-        active_report_template: 'classic_british',
-        term_locked: 0
-      }
-    });
+    return jsonResponse({ success: true, data: settingsView });
   }
 
   if ((path === '/api/system/backup' || path === '/api/executive/backup') && method === 'POST') {
@@ -3189,7 +3242,7 @@ async function handleRequest(context, dbData) {
     const { student_id, subject_id, ca1 = 0, ca2 = 0, exam = 0 } = body;
     const ovStudent = (dbData.students || []).find(s => String(s.id) === String(student_id));
     const ovClass = ovStudent ? (dbData.classes || []).find(c => String(c.id) === String(ovStudent.class_id)) : null;
-    const ovScheme = gradingSchemeForDivision(ovClass?.division);
+    const ovScheme = gradingSchemeForDivision(ovClass?.division, dbData.school_settings);
     const ovCa1 = clampScore(ca1, ovScheme.primary ? ovScheme.ca1Max : ovScheme.caMax);
     const ovCa2 = clampScore(ca2, ovScheme.primary ? ovScheme.ca2Max : ovScheme.caMax);
     const ovCa = Math.min(ovScheme.caMax, ovCa1 + ovCa2);
@@ -3754,7 +3807,7 @@ async function handleRequest(context, dbData) {
     if (Array.isArray(entries)) {
       if (!dbData.marks) dbData.marks = [];
       const schemeCls = (dbData.classes || []).find(c => String(c.id) === String(class_id));
-      const scheme = gradingSchemeForDivision(schemeCls?.division);
+      const scheme = gradingSchemeForDivision(schemeCls?.division, dbData.school_settings);
       for (const entry of entries) {
         const existingIdx = dbData.marks.findIndex(m =>
           String(m.student_id) === String(entry.student_id) &&
@@ -4134,6 +4187,11 @@ async function handleRequest(context, dbData) {
 
     const ordinalOrDash = (n) => (n === null || n === undefined ? '—' : toOrdinal(n));
     const fullName = `${student.first_name} ${student.last_name}`;
+    // The division scheme that produced this card, carried in the payload
+    // so the printed CA/Exam column maxima match the server's own numbers
+    // (Nursery's CA total is school-configurable; the client must not
+    // guess it from the division name alone).
+    const rcScheme = gradingSchemeForDivision(rcClass?.division || student.division, dbData.school_settings);
 
     return jsonResponse({
       success: true,
@@ -4254,6 +4312,13 @@ async function handleRequest(context, dbData) {
           nextTermBegins: nextTermResumption
         },
         template: chosenTemplate,
+        scheme: {
+          ca1Max: rcScheme.ca1Max,
+          ca2Max: rcScheme.ca2Max,
+          caMax: rcScheme.caMax,
+          examMax: rcScheme.examMax,
+          nursery: !!rcScheme.nursery
+        },
         grading_scale: {
           name: scale.name,
           code: scale.code

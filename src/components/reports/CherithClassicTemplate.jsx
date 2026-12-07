@@ -71,6 +71,15 @@ export const CherithClassicTemplate = ({ data }) => {
     return null;
   };
 
+  // Psychomotor ratings live under extras.psychomotor, not extras.traits.
+  const getPsychomotorRating = (key) => {
+    if (extras?.psychomotor && extras.psychomotor[key] !== undefined) {
+      const n = Number(extras.psychomotor[key]);
+      return Number.isFinite(n) && n > 0 ? n : null;
+    }
+    return getTraitRating(key);
+  };
+
   return (
     <div className="bg-white w-[210mm] max-w-[210mm] p-[6mm] box-border font-sans text-slate-800 mx-auto print:m-0 print:shadow-none print:bg-white relative flex flex-col border-2 border-fuchsia-900/30">
       <style>{`
@@ -270,7 +279,7 @@ export const CherithClassicTemplate = ({ data }) => {
                 {psychomotorSkills.map((s) => (
                   <div key={s.key} className="flex justify-between py-0.5">
                     <span>{s.name}</span>
-                    <span className="text-fuchsia-700 pr-1">{getTraitRating(s.key) ?? '—'}</span>
+                    <span className="text-fuchsia-700 pr-1">{getPsychomotorRating(s.key) ?? '—'}</span>
                   </div>
                 ))}
               </div>

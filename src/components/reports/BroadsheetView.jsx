@@ -26,6 +26,7 @@ import { ClassicProfessionalTemplate } from './ClassicProfessionalTemplate';
 import { PrimarySchoolTemplate } from './PrimarySchoolTemplate';
 import { NurseryColorfulTemplate } from './NurseryColorfulTemplate';
 import { AnnualCumulativeTemplate } from './AnnualCumulativeTemplate';
+import { isNurseryReport } from './shared';
 import ShareReportModal from './ShareReportModal';
 import { getApiBase, getSessionToken, apiFetch as fetch } from '../../config/api';
 
@@ -410,7 +411,8 @@ export default function BroadsheetView({ token: propToken, _token, userRole = 'a
 
   // Template renderer helper
   const renderTemplateComponent = (data) => {
-    switch (selectedTemplate) {
+    // Nursery pupils always print on the Nursery template (Abiodun, 2026-12-07).
+    switch (isNurseryReport(data) ? 'NURSERY' : selectedTemplate) {
       case 'CHERITH':
         return <CherithClassicTemplate data={data} />;
       case 'ALQALAM':

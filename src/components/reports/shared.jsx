@@ -132,10 +132,20 @@ export function ordinal(num) {
 
 function schemeForDivision(division) {
   const div = (division || '').toLowerCase();
-  const primary = div.includes('primary') || div.includes('basic') || div.includes('nursery') || div.includes('creche') || div.includes('eyfs');
+  // Nursery default (server-configurable; the payload's own scheme wins
+  // when present - see toDossierReport): CA total 20 split 10/10, Exam 80.
+  if (div.includes('nursery') || div.includes('creche') || div.includes('eyfs')) {
+    return { ca1Max: 10, ca2Max: 10, examMax: 80 };
+  }
+  const primary = div.includes('primary') || div.includes('basic');
   return primary
     ? { ca1Max: 20, ca2Max: 20, examMax: 60 }
     : { ca1Max: 15, ca2Max: 15, examMax: 70 };
+}
+
+export function isNurseryReport(data) {
+  const div = `${data?.student?.division || ''} ${data?.student?.className || ''}`.toLowerCase();
+  return div.includes('nursery') || div.includes('creche') || div.includes('pre-nursery') || div.includes('eyfs');
 }
 
 // Map EaglePower's standard_report payload onto the Dossier ReportData
@@ -147,7 +157,9 @@ export function toDossierReport(data) {
   const school = data.school || {};
   const student = data.student || {};
   const extrasIn = data.extras || {};
-  const scheme = schemeForDivision(student.division || student.className);
+  const scheme = (data.scheme && Number.isFinite(data.scheme.ca1Max))
+    ? { ca1Max: data.scheme.ca1Max, ca2Max: data.scheme.ca2Max, examMax: data.scheme.examMax }
+    : schemeForDivision(student.division || student.className);
 
   const scores = {};
   for (const [name, s] of Object.entries(data.scores || {})) {

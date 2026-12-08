@@ -481,6 +481,7 @@ export default function PortalDashboard({
   const [studentReportCard, setStudentReportCard] = useState(null);
   const [standardReport, setStandardReport] = useState(null);
   const [studentSelectedTemplate, setStudentSelectedTemplate] = useState('ELITE');
+  const [reportOrientation, setReportOrientation] = useState('portrait');
   const [reportCardLoading, setReportCardLoading] = useState(false);
   const [reportCardError, setReportCardError] = useState('');
   const reportCardRequest = useRef(0);
@@ -8636,6 +8637,22 @@ export default function PortalDashboard({
                         <option value="ANNUAL">Annual Cumulative</option>
                       </select>
 
+                      <span className="text-slate-400 font-bold ml-1">Orientation:</span>
+                      <div className="flex rounded-xl overflow-hidden border border-indigo-700">
+                        <button
+                          onClick={() => setReportOrientation('portrait')}
+                          className={`px-2.5 py-1.5 font-bold ${reportOrientation === 'portrait' ? 'bg-amber-400 text-slate-950' : 'bg-indigo-900 text-slate-300'}`}
+                        >
+                          Portrait
+                        </button>
+                        <button
+                          onClick={() => setReportOrientation('landscape')}
+                          className={`px-2.5 py-1.5 font-bold ${reportOrientation === 'landscape' ? 'bg-amber-400 text-slate-950' : 'bg-indigo-900 text-slate-300'}`}
+                        >
+                          Landscape
+                        </button>
+                      </div>
+
                       <button
                         onClick={() => window.print()}
                         className="px-3.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-black flex items-center gap-1.5 shadow"
@@ -8652,7 +8669,7 @@ export default function PortalDashboard({
                   ) : standardReport ? (
                     <>
                     <div className="flex justify-center bg-slate-950/70 p-4 rounded-3xl border border-slate-800 overflow-x-auto">
-                      <div className="bg-white shadow-2xl rounded-2xl overflow-hidden print:shadow-none p-1">
+                      <div className={`bg-white shadow-2xl rounded-2xl overflow-hidden print:shadow-none p-1${reportOrientation === 'landscape' ? ' rc-landscape' : ''}`}>
                         {(() => {
                           // Nursery pupils always print on the Nursery template,
                           // whatever design was last selected (Abiodun, 2026-12-07).
@@ -8666,6 +8683,9 @@ export default function PortalDashboard({
                             default: return <EliteModernTemplate data={standardReport} />;
                           }
                         })()}
+                        {reportOrientation === 'landscape' && (
+                          <style>{`@media print { @page { size: A4 landscape; margin: 0; } } .rc-landscape > div { width: 297mm !important; max-width: 297mm !important; }`}</style>
+                        )}
                       </div>
                     </div>
 

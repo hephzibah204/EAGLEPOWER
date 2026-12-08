@@ -37,6 +37,7 @@ export default function BroadsheetView({ token: propToken, _token, userRole = 'a
   const [selectedSession, setSelectedSession] = useState('2026/2027');
   const [selectedTerm, setSelectedTerm] = useState('First Term');
   const [selectedTemplate, setSelectedTemplate] = useState('ELITE');
+  const [orientation, setOrientation] = useState('portrait');
   const [broadsheetMode, setBroadsheetMode] = useState('terminal'); // 'terminal' | 'annual'
 
   // Broadsheet data
@@ -412,22 +413,40 @@ export default function BroadsheetView({ token: propToken, _token, userRole = 'a
   // Template renderer helper
   const renderTemplateComponent = (data) => {
     // Nursery pupils always print on the Nursery template (Abiodun, 2026-12-07).
+    let el;
     switch (isNurseryReport(data) ? 'NURSERY' : selectedTemplate) {
       case 'CHERITH':
-        return <CherithClassicTemplate data={data} />;
+        el = <CherithClassicTemplate data={data} />;
+        break;
       case 'ALQALAM':
-        return <AlQalamClassicTemplate data={data} />;
+        el = <AlQalamClassicTemplate data={data} />;
+        break;
       case 'PRIMARY':
-        return <PrimarySchoolTemplate data={data} />;
+        el = <PrimarySchoolTemplate data={data} />;
+        break;
       case 'NURSERY':
-        return <NurseryColorfulTemplate data={data} />;
+        el = <NurseryColorfulTemplate data={data} />;
+        break;
       case 'CLASSIC':
-        return <ClassicProfessionalTemplate data={data} />;
+        el = <ClassicProfessionalTemplate data={data} />;
+        break;
       case 'ANNUAL':
-        return <AnnualCumulativeTemplate data={data} />;
+        el = <AnnualCumulativeTemplate data={data} />;
+        break;
       default:
-        return <EliteModernTemplate data={data} />;
+        el = <EliteModernTemplate data={data} />;
     }
+    // Landscape cards stretch the template root to A4-landscape width and
+    // override the page size. The override style renders AFTER the
+    // template's own portrait @page rule so it wins the cascade (named
+    // @page rules are ignored by Chrome's print path - tested
+    // 2026-12-08). (Abiodun, 2026-12-08.)
+    return orientation === 'landscape' ? (
+      <div className="rc-landscape">
+        {el}
+        <style>{`@media print { @page { size: A4 landscape; margin: 0; } } .rc-landscape > div { width: 297mm !important; max-width: 297mm !important; }`}</style>
+      </div>
+    ) : el;
   };
 
   // -------------------------------------------------------------
@@ -468,6 +487,18 @@ export default function BroadsheetView({ token: propToken, _token, userRole = 'a
                 <option value="NURSERY">Nursery Colorful</option>
                 <option value="CLASSIC">Classic Professional</option>
                 <option value="ANNUAL">Annual Cumulative</option>
+              </select>
+            </div>
+
+            <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl text-xs font-bold text-slate-700">
+              <span className="text-slate-400">Orientation:</span>
+              <select
+                value={orientation}
+                onChange={(e) => setOrientation(e.target.value)}
+                className="bg-transparent font-black text-indigo-700 cursor-pointer outline-none"
+              >
+                <option value="portrait">Portrait</option>
+                <option value="landscape">Landscape</option>
               </select>
             </div>
 
@@ -548,6 +579,18 @@ export default function BroadsheetView({ token: propToken, _token, userRole = 'a
                 <option value="NURSERY">Nursery Colorful</option>
                 <option value="CLASSIC">Classic Professional</option>
                 <option value="ANNUAL">Annual Cumulative</option>
+              </select>
+            </div>
+
+            <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl text-xs font-bold text-slate-700">
+              <span className="text-slate-400">Orientation:</span>
+              <select
+                value={orientation}
+                onChange={(e) => setOrientation(e.target.value)}
+                className="bg-transparent font-black text-indigo-700 cursor-pointer outline-none"
+              >
+                <option value="portrait">Portrait</option>
+                <option value="landscape">Landscape</option>
               </select>
             </div>
 

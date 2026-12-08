@@ -16,6 +16,10 @@ export const EliteModernTemplate = ({ data }) => {
         { id: 'ca2', name: 'CA 2', max: extras?.ca2Max ?? 20 }
       ];
 
+  // Term obtainable for the performance summary strip (same scored-only
+  // counting the adapter uses for the average itself).
+  const totalObtainable = Object.values(scores).filter(s => subjectTotal(s) !== null).length * 100;
+
   return (
     <div className="bg-[#f8f9ff] w-[210mm] max-w-[210mm] p-[6mm] box-border font-['Plus_Jakarta_Sans',sans-serif] text-[#0b1c30] mx-auto print:m-0 print:shadow-none print:bg-white relative flex flex-col">
       <style>{`
@@ -155,6 +159,34 @@ export const EliteModernTemplate = ({ data }) => {
               </tbody>
             </table>
           </div>
+
+          {/* Term Performance Summary - the pupil's own grand total and
+              overall average. This template never printed one (the other
+              templates carry theirs), so a card showed each subject's
+              class average but not the pupil's overall average
+              (Abiodun, 2026-12-08). */}
+          {student.grandTotal !== undefined && student.average !== undefined && (
+            <div className="bg-white/95 border border-white/60 rounded-xl px-3 py-2 shadow-xs mb-2 flex items-center justify-between text-center">
+              <div>
+                <div className="text-[7px] font-black t-muted uppercase tracking-wider">Grand Total</div>
+                <div className="text-xs font-black text-slate-900">{student.grandTotal}<span className="t-faint font-bold"> / {totalObtainable}</span></div>
+              </div>
+              <div>
+                <div className="text-[7px] font-black t-muted uppercase tracking-wider">Overall Average</div>
+                <div className="text-xs font-black text-indigo-600">{student.average}%</div>
+              </div>
+              {showPos && (
+                <div>
+                  <div className="text-[7px] font-black t-muted uppercase tracking-wider">Position</div>
+                  <div className="text-xs font-black text-slate-900">{student.position ?? '-'}</div>
+                </div>
+              )}
+              <div>
+                <div className="text-[7px] font-black t-muted uppercase tracking-wider">Class Size</div>
+                <div className="text-xs font-black text-slate-900">{student.totalStudents ?? '-'}</div>
+              </div>
+            </div>
+          )}
 
           {/* Observations, Behavioral Traits & Grading Interpretation */}
           <div className="grid grid-cols-2 gap-2 mb-2">

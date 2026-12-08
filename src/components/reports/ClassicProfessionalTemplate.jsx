@@ -16,6 +16,10 @@ export const ClassicProfessionalTemplate = ({ data }) => {
         { id: 'ca2', name: 'CA 2', max: extras?.ca2Max ?? 20 }
       ];
 
+  // Term obtainable for the performance summary bar (same scored-only
+  // counting the adapter uses for the average itself).
+  const totalObtainable = Object.values(scores).filter(s => subjectTotal(s) !== null).length * 100;
+
   return (
     <div className="bg-white w-[210mm] max-w-[210mm] p-[6mm] box-border font-serif text-black border-[6px] border-double border-gray-800 mx-auto print:m-0 print:border-[6px] relative flex flex-col">
       <style>{`
@@ -107,6 +111,18 @@ export const ClassicProfessionalTemplate = ({ data }) => {
               ))}
             </tbody>
           </table>
+
+          {/* Term Performance Summary - grand total and the pupil's
+              overall average, which this template never printed
+              (Abiodun, 2026-12-08). */}
+          {student.grandTotal !== undefined && student.average !== undefined && (
+            <div className="border border-black px-2 py-1 mb-2 flex items-center justify-between text-[10px]">
+              <span>Grand Total: <strong>{student.grandTotal} / {totalObtainable}</strong></span>
+              <span>Overall Average: <strong>{student.average}%</strong></span>
+              {showPos && <span>Position: <strong>{student.position ?? '-'}</strong></span>}
+              <span>Class Size: <strong>{student.totalStudents ?? '-'}</strong></span>
+            </div>
+          )}
 
           {/* Grading Key & Comments */}
           <div className="grid grid-cols-12 gap-2 text-[10px] mb-2">

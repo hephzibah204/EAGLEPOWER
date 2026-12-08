@@ -480,7 +480,7 @@ export async function runStaffCommScheduler(env) {
 // Durable record stores (D1 tables classes_store / subjects_store / staff_store):
 // each row holds the full merged record as JSON; deleted=1 hides a baseline record.
 // In-memory maps mirror the same contract when the DB binding is absent.
-const memStores = { classes_store: new Map(), subjects_store: new Map(), staff_store: new Map(), marks_store: new Map(), sections_store: new Map(), report_extras_store: new Map(), school_settings_store: new Map() };
+const memStores = { classes_store: new Map(), subjects_store: new Map(), staff_store: new Map(), marks_store: new Map(), sections_store: new Map(), report_extras_store: new Map(), school_settings_store: new Map(), enquiries_store: new Map(), invoices_store: new Map(), payments_store: new Map(), visitors_store: new Map(), calls_store: new Map(), complaints_store: new Map() };
 
 async function loadStoreMap(env, table) {
   if (env && env.DB) {
@@ -551,6 +551,28 @@ function mergeStoredRecords(baseline, storeMap) {
 async function getStoredRecord(env, table, baseline, id) {
   const map = await loadStoreMap(env, table);
   return mergeStoredRecords(baseline, map).find(r => String(r.id) === String(id)) || null;
+}
+
+// Front-desk enquiries and finance invoices live in their own D1 stores
+// (created through the portal, merged over the baseline lists on read).
+async function loadMergedEnquiries(env, dbData) {
+  return mergeStoredRecords(dbData.enquiries || [], await loadStoreMap(env, 'enquiries_store'));
+}
+
+async function loadMergedInvoices(env, dbData) {
+  return mergeStoredRecords(dbData.invoices || [], await loadStoreMap(env, 'invoices_store'));
+}
+
+async function loadMergedVisitors(env, dbData) {
+  return mergeStoredRecords(dbData.visitors || [], await loadStoreMap(env, 'visitors_store'));
+}
+
+async function loadMergedCalls(env, dbData) {
+  return mergeStoredRecords(dbData.calls || [], await loadStoreMap(env, 'calls_store'));
+}
+
+async function loadMergedComplaints(env, dbData) {
+  return mergeStoredRecords(dbData.complaints || [], await loadStoreMap(env, 'complaints_store'));
 }
 
 function enrichClassRecord(cls, staffList) {
@@ -837,6 +859,33 @@ function findStaffForUser(dbData, user) {
     (user?.reference_id && (s.staff_no || '').toUpperCase() === String(user.reference_id).toUpperCase()) ||
     (user?.full_name && (s.name || '').toLowerCase() === String(user.full_name).toLowerCase())
   ) || null;
+}
+
+// One grading-permission test for teachers, shared by every marks route:
+// the form teacher of a class grades every subject in it; any other
+// teacher only the subjects their assigned_class text names. This logic
+// used to live in divergent inline copies - the SS3 form-teacher denial
+// of 2026-12-07 came from one copy missing the SS3 branch entirely.
+function teacherCanGradeSubject(st, cls, sub) {
+  if (!st || !cls || !sub) return false;
+  if (isClassFormTeacher(st, cls)) return true;
+  if (st.assigned_class && st.assigned_class.toLowerCase().includes('all') && st.assigned_class.toUpperCase().replace(/\s+/g, '').includes((cls.name || '').toUpperCase().replace(/\s+/g, '').replace('PRIMARY', 'BASIC'))) return true;
+  const assignedText = (st.assigned_class || '').toLowerCase();
+  const subCode = (sub.code || '').toLowerCase();
+  const subName = (sub.name || '').toLowerCase();
+  return assignedText.includes(subCode) || assignedText.includes(subName) ||
+    (subCode === 'aigb' && assignedText.includes('igbo')) ||
+    (subCode === 'phy' && assignedText.includes('physics')) ||
+    (subCode === 'mth' && assignedText.includes('math')) ||
+    (subCode === 'eng' && assignedText.includes('english')) ||
+    (subCode === 'com' && assignedText.includes('commerce')) ||
+    (subCode === 'gov' && assignedText.includes('government')) ||
+    (subCode === 'chm' && assignedText.includes('chemistry')) ||
+    (subCode === 'bio' && assignedText.includes('biology')) ||
+    (subCode === 'geo' && assignedText.includes('geography')) ||
+    (subCode === 'ecn' && assignedText.includes('economics')) ||
+    (subCode === 'crs' && assignedText.includes('crs')) ||
+    (subCode === 'isc' && assignedText.includes('science'));
 }
 
 function extractPortalToken(request) {
@@ -2895,27 +2944,48 @@ async function handleRequest(context, dbData) {
     });
   }
 
-  if (path === '/api/frontdesk/enquiries') {
-    return jsonResponse({ success: true, count: (dbData.enquiries || []).length, data: dbData.enquiries || [] });
+  if (path === '/api/frontdesk/enquiries' && method === 'GET') {
+    const enquiries = await loadMergedEnquiries(env, dbData);
+    return jsonResponse({ success: true, count: enquiries.length, data: enquiries });
   }
 
-  if (path === '/api/frontdesk/calls') {
-    return jsonResponse({ success: true, count: (dbData.calls || []).length, data: dbData.calls || [] });
+  if (path === '/api/frontdesk/calls' && method === 'GET') {
+    const calls = await loadMergedCalls(env, dbData);
+    return jsonResponse({ success: true, count: calls.length, data: calls });
   }
 
   if (path === '/api/frontdesk/dispatch') {
     return jsonResponse({ success: true, count: (dbData.dispatch || []).length, data: dbData.dispatch || [] });
   }
 
-  if (path === '/api/frontdesk/complaints') {
-    return jsonResponse({ success: true, count: (dbData.complaints || []).length, data: dbData.complaints || [] });
+  if (path === '/api/frontdesk/complaints' && method === 'GET') {
+    const complaints = await loadMergedComplaints(env, dbData);
+    return jsonResponse({ success: true, count: complaints.length, data: complaints });
   }
 
-  if (path.startsWith('/api/frontdesk/complaints/') && path.endsWith('/resolve') && method === 'PATCH') {
-    return jsonResponse({
-      success: true,
-      message: 'Complaint resolved and archived.'
-    });
+  const complaintResolveMatch = /^\/api\/frontdesk\/complaints\/(\d+)\/resolve$/.exec(path);
+  if (complaintResolveMatch && method === 'PATCH') {
+    // Real complaint resolution - the previous handler claimed success
+    // and changed nothing. Mirrors the Express route.
+    const resolveUser = resolveTokenUser(dbData, extractPortalToken(request));
+    if (!resolveUser) {
+      return jsonResponse({ success: false, message: 'Authentication required.' }, 401);
+    }
+    if (!['admin', 'superadmin', 'frontdesk'].includes(resolveUser.role)) {
+      return jsonResponse({ success: false, message: 'Only front desk staff and school leadership can resolve complaints.' }, 403);
+    }
+    const { resolution_notes } = body;
+    if (!resolution_notes) {
+      return jsonResponse({ success: false, message: 'resolution_notes is required.' }, 400);
+    }
+    const complaints = await loadMergedComplaints(env, dbData);
+    const complaint = complaints.find(c => String(c.id) === complaintResolveMatch[1]);
+    if (!complaint) {
+      return jsonResponse({ success: false, message: 'Complaint record not found.' }, 404);
+    }
+    const updated = { ...complaint, status: 'Resolved', resolution_notes };
+    await persistMutation(env, 'complaints_store', String(complaint.id), updated);
+    return jsonResponse({ success: true, message: 'Complaint marked as resolved.', data: updated });
   }
 
   if (path === '/api/attendance/students') {
@@ -3179,12 +3249,101 @@ async function handleRequest(context, dbData) {
     return jsonResponse({ success: true, message: 'Staff record updated successfully.', data: merged });
   }
 
-  if (path === '/api/finance/invoices') {
-    return jsonResponse({ success: true, data: dbData.invoices || [] });
+  if (path === '/api/finance/invoices/batch' && method === 'POST') {
+    // Batch billing for a class cohort (or every active pupil). The edge
+    // never implemented this route - the bursar's batch billing fell
+    // through to the 404 stub. Mirrors the Express route; invoices
+    // persist to invoices_store and merge into every finance read.
+    const batchUser = resolveTokenUser(dbData, extractPortalToken(request));
+    if (!batchUser) {
+      return jsonResponse({ success: false, message: 'Authentication required.' }, 401);
+    }
+    if (!['bursar', 'admin', 'superadmin'].includes(batchUser.role)) {
+      return jsonResponse({ success: false, message: 'Only the bursar and school leadership can issue invoices.' }, 403);
+    }
+    const {
+      class_id,
+      session = dbData.system?.current_session || '2026/2027',
+      term = dbData.system?.current_term || 'First Term',
+      title,
+      due_date,
+      breakdown,
+      amount_due
+    } = body;
+    if (!title) {
+      return jsonResponse({ success: false, message: 'Invoice title is required for batch billing.' }, 400);
+    }
+    let calculatedAmount = parseFloat(amount_due) || 0;
+    let breakdownJson = null;
+    if (breakdown && typeof breakdown === 'object') {
+      const parts = {
+        tuition: parseFloat(breakdown.tuition) || 0,
+        books: parseFloat(breakdown.books) || 0,
+        uniform: parseFloat(breakdown.uniform) || 0,
+        development_levy: parseFloat(breakdown.development_levy) || 0,
+        other: parseFloat(breakdown.other) || 0
+      };
+      if (Object.values(parts).some(v => !Number.isFinite(v) || v < 0)) {
+        return jsonResponse({ success: false, message: 'Breakdown amounts cannot be negative.' }, 400);
+      }
+      const sum = Object.values(parts).reduce((a, b) => a + b, 0);
+      if (sum > 0) calculatedAmount = sum;
+      breakdownJson = JSON.stringify(parts);
+    }
+    if (!(calculatedAmount > 0)) {
+      return jsonResponse({ success: false, message: 'Total amount due must be greater than zero.' }, 400);
+    }
+    const targets = (dbData.students || []).filter(s =>
+      s.is_active && (class_id && class_id !== 'ALL' ? String(s.class_id) === String(class_id) : true)
+    );
+    if (targets.length === 0) {
+      return jsonResponse({ success: false, message: 'No active students found for selected criteria.' }, 404);
+    }
+    const existingInvoices = await loadMergedInvoices(env, dbData);
+    const billed = new Set(
+      existingInvoices
+        .filter(i => i.session === session && i.term === term && i.title === title)
+        .map(i => String(i.student_id))
+    );
+    let nextId = existingInvoices.reduce((max, i) => Math.max(max, Number(i.id) || 0), 0);
+    let created = 0, skipped = 0, totalBilled = 0;
+    for (const student of targets) {
+      if (billed.has(String(student.id))) { skipped++; continue; }
+      nextId += 1;
+      const record = {
+        id: nextId,
+        invoice_no: `INV-${crypto.randomUUID()}`,
+        student_id: student.id,
+        session,
+        term,
+        title,
+        amount_due: calculatedAmount,
+        amount_paid: 0,
+        status: 'Unpaid',
+        due_date: due_date || null,
+        breakdown_json: breakdownJson
+      };
+      await persistMutation(env, 'invoices_store', String(nextId), record);
+      created++;
+      totalBilled += calculatedAmount;
+    }
+    return jsonResponse({
+      success: true,
+      message: `Batch invoicing completed: ${created} issued, ${skipped} skipped.`,
+      count_created: created,
+      count_skipped: skipped,
+      total_amount_billed: totalBilled
+    });
+  }
+
+  if (path === '/api/finance/invoices' && method === 'GET') {
+    const invoices = await loadMergedInvoices(env, dbData);
+    const limit = parseInt(url.searchParams.get('limit') || '', 10);
+    return jsonResponse({ success: true, data: Number.isFinite(limit) && limit > 0 ? invoices.slice(0, limit) : invoices });
   }
 
   if (path === '/api/finance/stats') {
-    const fin = getComputedFinanceStats(dbData);
+    const fin = getComputedFinanceStats({ ...dbData, invoices: await loadMergedInvoices(env, dbData) });
     return jsonResponse({
       success: true,
       data: {
@@ -3200,21 +3359,23 @@ async function handleRequest(context, dbData) {
   }
 
   if (path === '/api/frontdesk/stats') {
-    const inCampusCount = (dbData.visitors || []).filter(v => v.status === 'In Campus').length;
+    const visitors = await loadMergedVisitors(env, dbData);
+    const enquiries = await loadMergedEnquiries(env, dbData);
+    const inCampusCount = visitors.filter(v => v.status === 'In Campus').length;
     return jsonResponse({
       success: true,
       data: {
-        visitors_today: dbData.visitors?.length || 0,
+        visitors_today: visitors.length,
         active_on_campus: inCampusCount,
-        admissions_today: (dbData.enquiries || []).length,
-        enquiries_today: (dbData.enquiries || []).length
+        admissions_today: enquiries.length,
+        enquiries_today: enquiries.length
       }
     });
   }
 
   // 7. Executive Omni-Control Center Edge Handlers
   if (path === '/api/executive/all-modules-data') {
-    const fin = getComputedFinanceStats(dbData);
+    const fin = getComputedFinanceStats({ ...dbData, invoices: await loadMergedInvoices(env, dbData) });
     const pay = getComputedPayrollStats(dbData);
     return jsonResponse({
       success: true,
@@ -3737,6 +3898,100 @@ async function handleRequest(context, dbData) {
     });
   }
 
+  if (path === '/api/exams/marks' && method === 'POST') {
+    // Single-pupil score save - the Quick CA modal on the student lists
+    // ("Record CA & Exam Scores"). The Express reference implements this
+    // route; the edge port never did, so every modal save fell through
+    // to the 404 stub ("API route POST /api/exams/marks is active on
+    // Cloudflare Edge.") and nothing was stored. That is the JSS1 form
+    // teacher's complaint of 2026-12-08: her pupils' scores never saved.
+    // Auth and grading permission mirror marks/batch below.
+    const marksUser = resolveTokenUser(dbData, extractPortalToken(request));
+    if (!marksUser) {
+      return jsonResponse({ success: false, message: 'Authentication required.' }, 401);
+    }
+    if (!['teacher', 'admin', 'superadmin'].includes(marksUser.role)) {
+      return jsonResponse({ success: false, message: 'Only teachers and school leadership can save scores.' }, 403);
+    }
+
+    const {
+      student_id,
+      subject_id,
+      session = dbData.system?.current_session || '2026/2027',
+      term = dbData.system?.current_term || 'First Term',
+      ca_score,
+      exam_score,
+      ca1_score = null,
+      ca2_score = null,
+      project_score = null
+    } = body;
+
+    if (!student_id || !subject_id) {
+      return jsonResponse({ success: false, message: 'student_id and subject_id are required.' }, 400);
+    }
+
+    const student = (dbData.students || []).find(s => String(s.id) === String(student_id));
+    if (!student || !student.is_active) {
+      return jsonResponse({ success: false, message: 'Active student not found.' }, 404);
+    }
+    const subject = (dbData.subjects || []).find(s => String(s.id) === String(subject_id));
+    if (!subject) {
+      return jsonResponse({ success: false, message: 'Subject not found.' }, 404);
+    }
+
+    const classesMerged = mergeStoredRecords(dbData.classes || [], await loadStoreMap(env, 'classes_store'));
+    const cls = classesMerged.find(c => String(c.id) === String(student.class_id));
+
+    if (marksUser.role === 'teacher') {
+      const st = findStaffForUser(dbData, marksUser);
+      if (!st || !teacherCanGradeSubject(st, cls, subject)) {
+        return jsonResponse({
+          success: false,
+          message: `Access denied: As a subject teacher in '${cls?.name || 'this class'}', you are only permitted to enter scores for your assigned subjects, not '${subject.name}'. Class teachers have access to all subjects in their class.`
+        }, 403);
+      }
+    }
+
+    if (!dbData.marks) dbData.marks = [];
+    const division = cls?.division || student.division;
+    const scheme = gradingSchemeForDivision(division, dbData.school_settings);
+    const scores = computeEntryScores(scheme, { ca_score, exam_score, ca1_score, ca2_score, project_score }, division);
+    const existingIdx = dbData.marks.findIndex(m =>
+      String(m.student_id) === String(student_id) &&
+      String(m.subject_id) === String(subject_id)
+    );
+    const record = {
+      id: existingIdx >= 0 ? dbData.marks[existingIdx].id : dbData.marks.length + 1,
+      student_id,
+      subject_id: parseInt(subject_id),
+      class_id: student.class_id !== undefined && student.class_id !== null ? parseInt(student.class_id) : undefined,
+      session,
+      term,
+      ca1_score: scores.ca1_score,
+      ca2_score: scores.ca2_score,
+      project_score: scores.project_score,
+      ca_score: scores.ca_score,
+      exam_score: scores.exam_score,
+      total_score: scores.total_score,
+      grade: scores.grade,
+      remark: scores.remark,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString()
+    };
+    if (existingIdx >= 0) {
+      dbData.marks[existingIdx] = { ...dbData.marks[existingIdx], ...record };
+    } else {
+      dbData.marks.push(record);
+    }
+    await upsertStoreRow(env, 'marks_store', `${student_id}|${subject_id}|${session}|${term}`, record);
+
+    return jsonResponse({
+      success: true,
+      message: 'Scores saved successfully.',
+      data: record
+    });
+  }
+
   if (path === '/api/exams/marks/batch' && method === 'POST') {
     const { subject_id, class_id, session = dbData.system?.current_session || '2026/2027', term = dbData.system?.current_term || 'First Term', entries = [] } = body;
 
@@ -3796,36 +4051,11 @@ async function handleRequest(context, dbData) {
         const cls = classesMerged.find(c => String(c.id) === String(effClassId));
         const sub = (dbData.subjects || []).find(s => String(s.id) === String(subject_id));
 
-        if (cls && sub) {
-          const isFormTeacher = isClassFormTeacher(st, cls) ||
-            (st.assigned_class && st.assigned_class.toLowerCase().includes('all') && st.assigned_class.toUpperCase().replace(/\s+/g, '').includes((cls.name || '').toUpperCase().replace(/\s+/g, '').replace('PRIMARY', 'BASIC')));
-
-          if (!isFormTeacher) {
-            // Must be subject teacher matching class & subject
-            const assignedText = (st.assigned_class || '').toLowerCase();
-            const subCode = (sub.code || '').toLowerCase();
-            const subName = (sub.name || '').toLowerCase();
-            const subMatches = assignedText.includes(subCode) || assignedText.includes(subName) ||
-              (subCode === 'aigb' && assignedText.includes('igbo')) ||
-              (subCode === 'phy' && assignedText.includes('physics')) ||
-              (subCode === 'mth' && assignedText.includes('math')) ||
-              (subCode === 'eng' && assignedText.includes('english')) ||
-              (subCode === 'com' && assignedText.includes('commerce')) ||
-              (subCode === 'gov' && assignedText.includes('government')) ||
-              (subCode === 'chm' && assignedText.includes('chemistry')) ||
-              (subCode === 'bio' && assignedText.includes('biology')) ||
-              (subCode === 'geo' && assignedText.includes('geography')) ||
-              (subCode === 'ecn' && assignedText.includes('economics')) ||
-              (subCode === 'crs' && assignedText.includes('crs')) ||
-              (subCode === 'isc' && assignedText.includes('science'));
-
-            if (!subMatches) {
-              return jsonResponse({
-                success: false,
-                message: `Access denied: As a subject teacher in '${cls.name}', you are only permitted to enter scores for your assigned subjects, not '${sub.name}'. Class teachers have access to all subjects in their class.`
-              }, 403);
-            }
-          }
+        if (cls && sub && !teacherCanGradeSubject(st, cls, sub)) {
+          return jsonResponse({
+            success: false,
+            message: `Access denied: As a subject teacher in '${cls.name}', you are only permitted to enter scores for your assigned subjects, not '${sub.name}'. Class teachers have access to all subjects in their class.`
+          }, 403);
         }
       }
     }
@@ -4482,7 +4712,7 @@ async function handleRequest(context, dbData) {
     });
   }
   if (path === '/api/reports/executive-summary') {
-    const fin = getComputedFinanceStats(dbData);
+    const fin = getComputedFinanceStats({ ...dbData, invoices: await loadMergedInvoices(env, dbData) });
     const studentList = dbData.students || [];
     const maleCount = studentList.filter(s => s.gender === 'Male').length;
     const femaleCount = studentList.filter(s => s.gender === 'Female').length;
@@ -4778,78 +5008,248 @@ async function handleRequest(context, dbData) {
   }
 
   // Front Desk Visitors, Enquiries, Calls, Complaints
+  // This whole desk used to be theatre: check-ins invented a random id
+  // and stored nothing, check-outs and call/complaint logs claimed
+  // success and dropped the record. All of it now persists to D1 stores
+  // and merges into the desk's lists, mirroring the Express routes.
   if (path === '/api/frontdesk/visitors') {
     if (method === 'POST') {
-      const { visitor_name, phone, purpose, person_to_see } = body;
-      const pass_no = `VP-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}`;
+      const deskUser = resolveTokenUser(dbData, extractPortalToken(request));
+      if (!deskUser) {
+        return jsonResponse({ success: false, message: 'Authentication required.' }, 401);
+      }
+      if (['student', 'parent'].includes(deskUser.role)) {
+        return jsonResponse({ success: false, message: 'Only school staff can check in visitors.' }, 403);
+      }
+      const { visitor_name, phone, purpose, person_to_see, id_card_type, badge_no } = body;
+      if (!visitor_name || !phone) {
+        return jsonResponse({ success: false, message: 'Visitor name and phone number are required.' }, 400);
+      }
+      const existing = await loadMergedVisitors(env, dbData);
+      const nextId = existing.reduce((max, v) => Math.max(max, Number(v.id) || 0), 0) + 1;
       const newVisitor = {
-        id: Math.floor(100 + Math.random() * 900),
-        pass_no,
-        visitor_name: visitor_name || 'Guest',
-        phone: phone || '',
+        id: nextId,
+        pass_no: `VP-${new Date().getFullYear()}-${String(nextId).padStart(4, '0')}`,
+        visitor_name,
+        phone,
         purpose: purpose || 'Official Enquiry',
         person_to_see: person_to_see || 'Principal',
+        id_card_type: id_card_type || null,
+        badge_no: badge_no || null,
         status: 'In Campus',
-        check_in_time: new Date().toISOString()
+        check_in_time: new Date().toISOString(),
+        check_out_time: null
       };
-      return jsonResponse({ success: true, message: 'Visitor pass issued successfully.', data: newVisitor }, 201);
+      await persistMutation(env, 'visitors_store', String(nextId), newVisitor);
+      return jsonResponse({ success: true, message: 'Visitor pass issued successfully.', visitor: newVisitor, data: newVisitor }, 201);
     }
-    return jsonResponse({
-      success: true,
-      count: (dbData.visitors || []).length,
-      data: dbData.visitors || []
-    });
+    const visitors = await loadMergedVisitors(env, dbData);
+    return jsonResponse({ success: true, count: visitors.length, data: visitors });
   }
 
-  if (path.startsWith('/api/frontdesk/visitors/') && path.endsWith('/checkout') && method === 'PATCH') {
-    return jsonResponse({
-      success: true,
-      message: 'Visitor checked out successfully.'
-    });
+  const visitorCheckoutMatch = /^\/api\/frontdesk\/visitors\/(\d+)\/checkout$/.exec(path);
+  if (visitorCheckoutMatch && method === 'PATCH') {
+    const checkoutUser = resolveTokenUser(dbData, extractPortalToken(request));
+    if (!checkoutUser) {
+      return jsonResponse({ success: false, message: 'Authentication required.' }, 401);
+    }
+    if (!['admin', 'superadmin', 'frontdesk'].includes(checkoutUser.role)) {
+      return jsonResponse({ success: false, message: 'Only front desk staff and school leadership can check out visitors.' }, 403);
+    }
+    const visitors = await loadMergedVisitors(env, dbData);
+    const visitor = visitors.find(v => String(v.id) === visitorCheckoutMatch[1]);
+    if (!visitor) {
+      return jsonResponse({ success: false, message: 'Visitor record not found.' }, 404);
+    }
+    const updated = { ...visitor, status: 'Checked Out', check_out_time: new Date().toISOString() };
+    await persistMutation(env, 'visitors_store', String(visitor.id), updated);
+    return jsonResponse({ success: true, message: 'Visitor checked out successfully.', data: updated });
   }
 
   if (path === '/api/frontdesk/calls' && method === 'POST') {
-    return jsonResponse({ success: true, message: 'Phone call logged successfully.' }, 201);
+    const callUser = resolveTokenUser(dbData, extractPortalToken(request));
+    if (!callUser) {
+      return jsonResponse({ success: false, message: 'Authentication required.' }, 401);
+    }
+    if (['student', 'parent'].includes(callUser.role)) {
+      return jsonResponse({ success: false, message: 'Only school staff can log calls.' }, 403);
+    }
+    const { caller_name, phone, call_type, duration, purpose, follow_up_needed, message } = body;
+    if (!caller_name || !phone) {
+      return jsonResponse({ success: false, message: 'Caller name and phone number are required.' }, 400);
+    }
+    const existing = await loadMergedCalls(env, dbData);
+    const nextId = existing.reduce((max, c) => Math.max(max, Number(c.id) || 0), 0) + 1;
+    const record = {
+      id: nextId,
+      caller_name,
+      phone,
+      call_type: call_type || 'Incoming',
+      duration: duration || null,
+      purpose: purpose || null,
+      follow_up_needed: !!follow_up_needed,
+      message: message || null,
+      logged_at: new Date().toISOString()
+    };
+    await persistMutation(env, 'calls_store', String(nextId), record);
+    return jsonResponse({ success: true, message: 'Phone call logged successfully.', data: record }, 201);
   }
 
   if (path === '/api/frontdesk/enquiries' && method === 'POST') {
-    return jsonResponse({ success: true, message: 'Admission walk-in enquiry logged successfully.' }, 201);
+    // Real persistence (enquiries_store). The previous handler returned
+    // success and stored nothing, so the front desk silently lost every
+    // walk-in enquiry it logged. Public like the Express route - the
+    // admissions desk and walk-in form both post here.
+    const { name, phone, email, class_interested, source = 'Walk-in', follow_up_date, notes } = body;
+    if (!name || !phone || !class_interested) {
+      return jsonResponse({ success: false, message: 'name, phone, and class_interested are required.' }, 400);
+    }
+    const existing = await loadMergedEnquiries(env, dbData);
+    const nextId = existing.reduce((max, e) => Math.max(max, Number(e.id) || 0), 0) + 1;
+    const record = {
+      id: nextId,
+      enquiry_no: `ENQ-${new Date().getFullYear()}-${String(nextId).padStart(3, '0')}`,
+      name: String(name).trim(),
+      phone: String(phone).trim(),
+      email: email || null,
+      class_interested: String(class_interested).trim(),
+      source,
+      enquiry_date: new Date().toISOString().split('T')[0],
+      follow_up_date: follow_up_date || null,
+      notes: notes || null,
+      status: 'Active'
+    };
+    await persistMutation(env, 'enquiries_store', String(nextId), record);
+    return jsonResponse({ success: true, message: 'Admission enquiry logged successfully.', enquiry: record }, 201);
+  }
+
+  const enquiryStatusMatch = /^\/api\/frontdesk\/enquiries\/(\d+)\/status$/.exec(path);
+  if (enquiryStatusMatch && method === 'PATCH') {
+    // Enquiry follow-up status (Active / Followed Up / Converted /
+    // Closed) - another route the frontend calls that the edge never
+    // implemented, so status changes silently failed. Mirrors Express.
+    const statusUser = resolveTokenUser(dbData, extractPortalToken(request));
+    if (!statusUser) {
+      return jsonResponse({ success: false, message: 'Authentication required.' }, 401);
+    }
+    if (!['admin', 'superadmin', 'frontdesk'].includes(statusUser.role)) {
+      return jsonResponse({ success: false, message: 'Only front desk staff and school leadership can update enquiries.' }, 403);
+    }
+    const { status, notes } = body;
+    const valid = ['Active', 'Followed Up', 'Converted/Admitted', 'Closed'];
+    if (!valid.includes(status)) {
+      return jsonResponse({ success: false, message: `Status must be one of: ${valid.join(', ')}` }, 400);
+    }
+    const enquiries = await loadMergedEnquiries(env, dbData);
+    const enquiry = enquiries.find(e => String(e.id) === enquiryStatusMatch[1]);
+    if (!enquiry) {
+      return jsonResponse({ success: false, message: 'Enquiry not found.' }, 404);
+    }
+    const updated = {
+      ...enquiry,
+      status,
+      notes: notes ? (enquiry.notes ? `${enquiry.notes} | ${notes}` : notes) : enquiry.notes
+    };
+    await persistMutation(env, 'enquiries_store', String(enquiry.id), updated);
+    return jsonResponse({ success: true, message: `Enquiry status updated to ${status}.`, data: updated });
   }
 
   if (path === '/api/frontdesk/complaints' && method === 'POST') {
-    return jsonResponse({ success: true, message: 'Feedback / complaint logged successfully.' }, 201);
+    const complaintUser = resolveTokenUser(dbData, extractPortalToken(request));
+    if (!complaintUser) {
+      return jsonResponse({ success: false, message: 'Authentication required.' }, 401);
+    }
+    if (['student', 'parent'].includes(complaintUser.role)) {
+      return jsonResponse({ success: false, message: 'Only school staff can log complaints.' }, 403);
+    }
+    const { complainant_name, complainant_phone, complaint_type, description, assigned_to } = body;
+    if (!complainant_name || !description) {
+      return jsonResponse({ success: false, message: 'Complainant name and a description are required.' }, 400);
+    }
+    const existing = await loadMergedComplaints(env, dbData);
+    const nextId = existing.reduce((max, c) => Math.max(max, Number(c.id) || 0), 0) + 1;
+    const record = {
+      id: nextId,
+      complainant_name,
+      complainant_phone: complainant_phone || null,
+      complaint_type: complaint_type || 'General',
+      description,
+      assigned_to: assigned_to || null,
+      status: 'Open',
+      resolution_notes: null,
+      logged_at: new Date().toISOString()
+    };
+    await persistMutation(env, 'complaints_store', String(nextId), record);
+    return jsonResponse({ success: true, message: 'Feedback / complaint logged successfully.', data: record }, 201);
   }
 
   // Online Checkout & Fee Payments
+  // These two handlers used to FABRICATE a payment gateway: initialize
+  // invented a checkout URL and verify declared every reference a
+  // successful 5,000 payment. No real gateway is connected to this
+  // portal, so they now fail honestly and the callers fall back to the
+  // school's bank-transfer instructions. A real gateway integration is
+  // a separate, approved build - never a stub that pretends money moved.
   if (path === '/api/finance/checkout/initialize' && method === 'POST') {
-    const reference = `PAY-EP-${Date.now()}`;
     return jsonResponse({
-      success: true,
-      reference,
-      access_code: `acs_${Date.now()}`,
-      authorization_url: `https://checkout.paystack.com/eaglepower-test-${Date.now()}`
-    });
+      success: false,
+      message: 'Online payment is not available on this portal yet. Please use the bank transfer option.'
+    }, 501);
   }
 
   if (path.startsWith('/api/finance/checkout/verify/')) {
-    const ref = path.split('/')[5];
     return jsonResponse({
-      success: true,
-      status: 'success',
-      data: {
-        reference: ref,
-        amount: 5000,
-        status: 'success',
-        paid_at: new Date().toISOString()
-      }
-    });
+      success: false,
+      message: 'Online payment is not available on this portal yet. Please use the bank transfer option.'
+    }, 501);
   }
 
   if (path === '/api/finance/payments' && method === 'POST') {
+    // Bursar recording a payment received (cash / transfer) against an
+    // invoice. The previous handler returned a fabricated receipt and
+    // recorded nothing. Now real: the payment persists to
+    // payments_store and the invoice's amount_paid / status update in
+    // invoices_store, so balances and finance stats move with it.
+    const payUser = resolveTokenUser(dbData, extractPortalToken(request));
+    if (!payUser) {
+      return jsonResponse({ success: false, message: 'Authentication required.' }, 401);
+    }
+    if (!['bursar', 'admin', 'superadmin'].includes(payUser.role)) {
+      return jsonResponse({ success: false, message: 'Only the bursar and school leadership can record payments.' }, 403);
+    }
+    const { invoice_id, amount, payment_method, reference } = body;
+    const amt = parseFloat(amount);
+    if (!invoice_id || !Number.isFinite(amt) || amt <= 0) {
+      return jsonResponse({ success: false, message: 'invoice_id and a positive amount are required.' }, 400);
+    }
+    const invoices = await loadMergedInvoices(env, dbData);
+    const invoice = invoices.find(i => String(i.id) === String(invoice_id));
+    if (!invoice) {
+      return jsonResponse({ success: false, message: 'Invoice not found.' }, 404);
+    }
+    const receiptNo = reference || `RCT-${Date.now()}`;
+    const payment = {
+      id: `${invoice.id}|${receiptNo}`,
+      invoice_id: invoice.id,
+      amount: amt,
+      payment_method: payment_method || 'Cash',
+      reference: receiptNo,
+      recorded_by: payUser.username,
+      paid_at: new Date().toISOString()
+    };
+    await persistMutation(env, 'payments_store', payment.id, payment);
+    const newPaid = Math.round(((Number(invoice.amount_paid) || 0) + amt) * 100) / 100;
+    const updatedInvoice = {
+      ...invoice,
+      amount_paid: newPaid,
+      status: newPaid >= Number(invoice.amount_due || 0) ? 'Paid' : 'Part Paid'
+    };
+    await persistMutation(env, 'invoices_store', String(invoice.id), updatedInvoice);
     return jsonResponse({
       success: true,
       message: 'Payment recorded and student clearance updated successfully.',
-      receipt_no: `RCT-${Date.now()}`
+      receipt_no: receiptNo,
+      data: updatedInvoice
     });
   }
 

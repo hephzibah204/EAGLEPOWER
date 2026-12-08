@@ -132,15 +132,16 @@ export function ordinal(num) {
 
 function schemeForDivision(division) {
   const div = (division || '').toLowerCase();
-  // Nursery default (server-configurable; the payload's own scheme wins
-  // when present - see toDossierReport): CA total 20 split 10/10, Exam 80.
+  // Fallbacks only - the payload's own scheme wins when present (see
+  // toDossierReport). Nursery: ONE CA out of 20, Exam 80. Secondary:
+  // three CAs of 10 (Test 1, Test 2, Project), Exam 70.
   if (div.includes('nursery') || div.includes('creche') || div.includes('eyfs')) {
-    return { ca1Max: 10, ca2Max: 10, examMax: 80 };
+    return { ca1Max: 20, ca2Max: 0, projectMax: 0, caMax: 20, examMax: 80, nursery: true };
   }
   const primary = div.includes('primary') || div.includes('basic');
   return primary
-    ? { ca1Max: 20, ca2Max: 20, examMax: 60 }
-    : { ca1Max: 15, ca2Max: 15, examMax: 70 };
+    ? { ca1Max: 20, ca2Max: 20, projectMax: 0, caMax: 40, examMax: 60 }
+    : { ca1Max: 10, ca2Max: 10, projectMax: 10, caMax: 30, examMax: 70 };
 }
 
 export function isNurseryReport(data) {
@@ -158,8 +159,29 @@ export function toDossierReport(data) {
   const student = data.student || {};
   const extrasIn = data.extras || {};
   const scheme = (data.scheme && Number.isFinite(data.scheme.ca1Max))
-    ? { ca1Max: data.scheme.ca1Max, ca2Max: data.scheme.ca2Max, examMax: data.scheme.examMax }
+    ? {
+        ca1Max: data.scheme.ca1Max,
+        ca2Max: data.scheme.ca2Max,
+        projectMax: data.scheme.projectMax || 0,
+        caMax: data.scheme.caMax,
+        examMax: data.scheme.examMax,
+        nursery: !!data.scheme.nursery
+      }
     : schemeForDivision(student.division || student.className);
+
+  // The CA columns a card prints, in the school's own structure. The
+  // ported templates take their columns from extras.caComponents when
+  // present; without this, secondary cards showed only two CA columns
+  // headed (15)/(15) and the third entered CA vanished from view.
+  const caComponents = scheme.nursery
+    ? [{ id: 'ca1', name: 'CA', max: scheme.caMax ?? scheme.ca1Max }]
+    : scheme.projectMax > 0
+      ? [
+          { id: 'ca1', name: 'CA 1', max: scheme.ca1Max },
+          { id: 'ca2', name: 'CA 2', max: scheme.ca2Max },
+          { id: 'project', name: 'CA 3', max: scheme.projectMax }
+        ]
+      : undefined;
 
   const scores = {};
   for (const [name, s] of Object.entries(data.scores || {})) {
@@ -212,7 +234,9 @@ export function toDossierReport(data) {
       ...extrasIn,
       ca1Max: scheme.ca1Max,
       ca2Max: scheme.ca2Max,
+      projectMax: scheme.projectMax,
       examMax: scheme.examMax,
+      ...(caComponents ? { caComponents } : {}),
       attendanceSummary: extrasIn.attendance || undefined,
     },
   };

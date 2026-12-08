@@ -384,7 +384,11 @@ export default function PortalDashboard({
   // CA1 20 + CA2 20 and Exam 60; Secondary (Junior/Senior College) = CA 30, Exam 70.
   const gbDivision = (gradebookClassInfo?.division || '').toLowerCase();
   const gbIsPrimary = gbDivision.includes('primary') || gbDivision.includes('basic') || gbDivision.includes('nursery') || gbDivision.includes('creche') || gbDivision.includes('eyfs');
-  const gbEffectiveMode = gbIsPrimary ? 'primary' : gradebookMode;
+  // Nursery has its own scheme (single CA out of the configured total,
+  // default 20; Exam the rest, default 80) and must not be lumped into
+  // the Primary 20+20/60 entry layout (Abiodun, 2026-12-08).
+  const gbIsNursery = gbDivision.includes('nursery') || gbDivision.includes('creche') || gbDivision.includes('eyfs') || gbDivision.includes('pre-nursery') || gbDivision.includes('prenursery');
+  const gbEffectiveMode = gbIsNursery ? 'nursery' : gbIsPrimary ? 'primary' : gradebookMode;
   const [classSheetRows, setClassSheetRows] = useState([]);
   const classSheetRequest = useRef(0);
   const [isSavingScores, setIsSavingScores] = useState(false);
@@ -2728,24 +2732,33 @@ export default function PortalDashboard({
   };
 
   // Teacher Grade Computation & Editing (Multi-Component & Division-Aware)
+  // Nursery CA maximum from the school settings (default 20, same
+  // validation as the server), read here because systemSettings is
+  // declared further down the component.
+  const gbNurseryCaMax = (() => {
+    const n = Number(systemSettings?.nursery_ca_max);
+    return Number.isFinite(n) && n >= 4 && n <= 60 ? Math.round(n) : 20;
+  })();
   const handleScoreEdit = (index, field, val) => {
     const parsed = parseFloat(val);
     const num = isNaN(parsed) ? 0 : Math.max(0, Math.round(parsed * 10) / 10);
     const updated = [...classSheetRows];
     const row = { ...updated[index] };
 
-    if (field === 'ca1') row.ca1_score = Math.min(gbIsPrimary ? 20 : 15, num);
-    if (field === 'ca2') row.ca2_score = Math.min(gbIsPrimary ? 20 : 15, num);
-    if (field === 'project') row.project_score = gbIsPrimary ? 0 : Math.min(10, num);
+    if (field === 'ca1') row.ca1_score = Math.min(gbIsNursery ? gbNurseryCaMax : gbIsPrimary ? 20 : 10, num);
+    if (field === 'ca2') row.ca2_score = gbIsNursery ? 0 : Math.min(gbIsPrimary ? 20 : 10, num);
+    if (field === 'project') row.project_score = (gbIsPrimary || gbIsNursery) ? 0 : Math.min(10, num);
 
     if (field === 'ca1' || field === 'ca2' || field === 'project') {
-      const rawCa = (row.ca1_score || 0) + (row.ca2_score || 0) + (gbIsPrimary ? 0 : (row.project_score || 0));
-      row.ca_score = Math.min(gbIsPrimary ? 40 : 30, rawCa);
+      const rawCa = gbIsNursery
+        ? (row.ca1_score || 0)
+        : (row.ca1_score || 0) + (row.ca2_score || 0) + (gbIsPrimary ? 0 : (row.project_score || 0));
+      row.ca_score = Math.min(gbIsNursery ? gbNurseryCaMax : gbIsPrimary ? 40 : 30, rawCa);
     } else if (field === 'ca') {
-      row.ca_score = Math.min(gbIsPrimary ? 40 : 30, num);
+      row.ca_score = Math.min(gbIsNursery ? gbNurseryCaMax : gbIsPrimary ? 40 : 30, num);
     }
 
-    if (field === 'exam') row.exam_score = Math.min(gbIsPrimary ? 60 : 70, num);
+    if (field === 'exam') row.exam_score = Math.min(gbIsNursery ? 100 - gbNurseryCaMax : gbIsPrimary ? 60 : 70, num);
 
     row.total_score = (row.ca_score || 0) + (row.exam_score || 0);
 
@@ -6973,7 +6986,11 @@ export default function PortalDashboard({
 
                       {/* Mode Switcher */}
                       <div className="flex items-center gap-2 mt-3 flex-wrap">
-                        {gbIsPrimary ? (
+                        {gbIsNursery ? (
+                          <span className="px-3 py-1.5 rounded-xl text-xs font-black bg-indigo-950/60 text-indigo-300 border border-indigo-800">
+                            Nursery Scheme — CA ({gbNurseryCaMax}) · Exam ({100 - gbNurseryCaMax})
+                          </span>
+                        ) : gbIsPrimary ? (
                           <span className="px-3 py-1.5 rounded-xl text-xs font-black bg-indigo-950/60 text-indigo-300 border border-indigo-800">
                             Primary Scheme — Test 1 (20) + Test 2 (20) · Exam (60)
                           </span>
@@ -7099,10 +7116,10 @@ export default function PortalDashboard({
                         onClick={() => {
                           const updated = classSheetRows.map(row => {
                             if (!row.ca_score || row.ca_score === 0) {
-                              let ca1 = row.ca1_score || (gbIsPrimary ? 16 : 8);
-                              let ca2 = row.ca2_score || (gbIsPrimary ? 16 : 8);
-                              let project = gbIsPrimary ? 0 : (row.project_score || 9);
-                              let ca = ca1 + ca2 + (gbIsPrimary ? 0 : project);
+                              let ca1 = gbIsNursery ? (row.ca1_score || Math.round(gbNurseryCaMax * 0.8)) : row.ca1_score || (gbIsPrimary ? 16 : 8);
+                              let ca2 = gbIsNursery ? 0 : row.ca2_score || (gbIsPrimary ? 16 : 8);
+                              let project = (gbIsPrimary || gbIsNursery) ? 0 : (row.project_score || 9);
+                              let ca = gbIsNursery ? ca1 : ca1 + ca2 + (gbIsPrimary ? 0 : project);
                               const exam = row.exam_score || 0;
                               const tot = ca + exam;
                               let grade = 'F9', remark = 'Fail';
@@ -7153,9 +7170,9 @@ export default function PortalDashboard({
                             ? 'bg-slate-900 text-slate-600 cursor-not-allowed border border-slate-800'
                             : 'bg-slate-800 hover:bg-slate-700 text-amber-300'
                         }`}
-                        title={activeRole === 'teacher' && !canGradeCurrentSubject ? 'Score entry restricted for this subject' : (gbIsPrimary ? 'Auto-fill empty CA components with benchmark marks (16+16 = 32/40)' : 'Auto-fill empty CA components with benchmark marks (8+8+9 = 25/30)')}
+                        title={activeRole === 'teacher' && !canGradeCurrentSubject ? 'Score entry restricted for this subject' : (gbIsNursery ? `Auto-fill empty CA with a benchmark mark (${Math.round(gbNurseryCaMax * 0.8)}/${gbNurseryCaMax})` : gbIsPrimary ? 'Auto-fill empty CA components with benchmark marks (16+16 = 32/40)' : 'Auto-fill empty CA components with benchmark marks (8+8+9 = 25/30)')}
                       >
-                        Quick-Fill CA ({gbIsPrimary ? '32/40' : '25/30'})
+                        Quick-Fill CA ({gbIsNursery ? `${Math.round(gbNurseryCaMax * 0.8)}/${gbNurseryCaMax}` : gbIsPrimary ? '32/40' : '25/30'})
                       </button>
 
                       <button
@@ -7334,7 +7351,12 @@ export default function PortalDashboard({
                         <tr className="bg-slate-900 text-slate-400 border-b border-slate-800 uppercase font-semibold text-[10px]">
                           <th className="p-3">Admission No</th>
                           <th className="p-3">Student Name</th>
-                          {gbEffectiveMode === 'primary' ? (
+                          {gbEffectiveMode === 'nursery' ? (
+                            <>
+                              <th className="p-3 text-center bg-indigo-950/40 text-indigo-300">CA ({gbNurseryCaMax})</th>
+                              <th className="p-3 text-center bg-indigo-900/40 text-indigo-200">CA Total ({gbNurseryCaMax})</th>
+                            </>
+                          ) : gbEffectiveMode === 'primary' ? (
                             <>
                               <th className="p-3 text-center bg-indigo-950/40 text-indigo-300">Test 1 (20)</th>
                               <th className="p-3 text-center bg-indigo-950/40 text-indigo-300">Test 2 (20)</th>
@@ -7350,7 +7372,7 @@ export default function PortalDashboard({
                           ) : (
                             <th className="p-3 text-center">CA Test (Max 30)</th>
                           )}
-                          <th className="p-3 text-center">Terminal Exam (Max {gbIsPrimary ? 60 : 70})</th>
+                          <th className="p-3 text-center">Terminal Exam (Max {gbIsNursery ? 100 - gbNurseryCaMax : gbIsPrimary ? 60 : 70})</th>
                           <th className="p-3 text-center">Total (100)</th>
                           <th className="p-3 text-center">Grade</th>
                           <th className="p-3">Teacher Remark</th>
@@ -7376,7 +7398,26 @@ export default function PortalDashboard({
                             <td className="p-3 font-mono font-bold text-amber-400">{r.admission_no}</td>
                             <td className="p-3 font-bold text-white">{r.first_name} {r.last_name}</td>
                             
-                            {gbEffectiveMode === 'primary' ? (
+                            {gbEffectiveMode === 'nursery' ? (
+                              <>
+                                <td className="p-3 text-center bg-indigo-950/20">
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    max={gbNurseryCaMax}
+                                    value={r.ca1_score !== undefined && r.ca1_score !== null ? r.ca1_score : (r.ca_score !== undefined && r.ca_score !== null ? r.ca_score : '')}
+                                    onChange={(e) => handleScoreEdit(originalIndex, 'ca1', e.target.value)}
+                                    placeholder="0"
+                                    disabled={activeRole === 'teacher' && !canGradeCurrentSubject}
+                                    className="w-14 px-2 py-1 rounded bg-slate-900 border border-indigo-700/50 text-center font-bold text-indigo-300 focus:outline-none focus:border-indigo-400 disabled:opacity-50 disabled:cursor-not-allowed"
+                                  />
+                                </td>
+
+                                <td className="p-3 text-center font-bold text-indigo-300 bg-indigo-900/20">
+                                  {r.ca_score || 0}
+                                </td>
+                              </>
+                            ) : gbEffectiveMode === 'primary' ? (
                               <>
                                 <td className="p-3 text-center bg-indigo-950/20">
                                   <input
@@ -8633,7 +8674,7 @@ export default function PortalDashboard({
                         the printed card could not be edited and they could
                         not find where to grade them (Adaeze, 2026-12-07);
                         the only entry points were in other tabs. */}
-                    <div className="mt-4 p-4 rounded-3xl bg-slate-950 border border-slate-800 text-xs no-print">
+                    <div className="mt-4 p-4 rounded-3xl bg-slate-950 border border-slate-800 text-xs print:hidden">
                       <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                         <span className="text-[11px] font-black text-amber-400 uppercase tracking-wider">Behavioural Domains on this Card</span>
                         {(activeRole === 'teacher' || activeRole === 'admin' || activeRole === 'superadmin') && (

@@ -578,14 +578,22 @@ function isNurseryDivision(division) {
 function gradingSchemeForDivision(division, settings) {
   const div = (division || '').toLowerCase();
   if (isNurseryDivision(division)) {
+    // Nursery CA is ONE assessment out of the configured total (default
+    // 20), Exam takes the rest (default 80) - the school's structure, per
+    // Abiodun 2026-12-07/08. The earlier 10/10 split was an invention:
+    // teachers enter a single CA figure, and splitting it silently
+    // clamped an 18 entered in one box down to 10.
     const caMax = nurseryCaTotal(settings);
-    const ca1Max = Math.ceil(caMax / 2);
-    return { primary: true, nursery: true, ca1Max, ca2Max: caMax - ca1Max, projectMax: 0, caMax, examMax: 100 - caMax };
+    return { primary: true, nursery: true, ca1Max: caMax, ca2Max: 0, projectMax: 0, caMax, examMax: 100 - caMax };
   }
   const primary = div.includes('primary') || div.includes('basic');
   return primary
     ? { primary: true, ca1Max: 20, ca2Max: 20, projectMax: 0, caMax: 40, examMax: 60 }
-    : { primary: false, ca1Max: 15, ca2Max: 15, projectMax: 15, caMax: 30, examMax: 70 };
+    // Secondary CA is three assessments of 10 (Test 1 + Test 2 + Project,
+    // the gradebook's Multi-Component mode), Exam 70. The old 15/15/15
+    // scheme made report cards head their CA columns (15)/(15) and hide
+    // the third component entirely (Abiodun, 2026-12-08).
+    : { primary: false, ca1Max: 10, ca2Max: 10, projectMax: 10, caMax: 30, examMax: 70 };
 }
 
 function clampScore(value, max) {
@@ -598,7 +606,13 @@ function computeEntryScores(scheme, entry, division) {
   const hasComponents = ['ca1_score', 'ca2_score', 'project_score']
     .some(k => entry[k] !== undefined && entry[k] !== null && entry[k] !== '');
   let ca1 = null, ca2 = null, project = null, ca;
-  if (hasComponents) {
+  if (hasComponents && scheme.nursery) {
+    // Nursery CA is a single figure: fold any component boxes the client
+    // sent into one CA out of the configured total, stored in ca1_score.
+    const folded = clampScore(entry.ca1_score || 0, scheme.caMax) + clampScore(entry.ca2_score || 0, scheme.caMax);
+    ca = Math.min(folded, scheme.caMax);
+    ca1 = ca;
+  } else if (hasComponents) {
     ca1 = clampScore(entry.ca1_score || 0, scheme.ca1Max);
     ca2 = clampScore(entry.ca2_score || 0, scheme.ca2Max);
     project = scheme.primary ? null : clampScore(entry.project_score || 0, scheme.projectMax);
@@ -4327,6 +4341,7 @@ async function handleRequest(context, dbData) {
         scheme: {
           ca1Max: rcScheme.ca1Max,
           ca2Max: rcScheme.ca2Max,
+          projectMax: rcScheme.projectMax,
           caMax: rcScheme.caMax,
           examMax: rcScheme.examMax,
           nursery: !!rcScheme.nursery

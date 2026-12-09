@@ -342,6 +342,13 @@ export default function BroadsheetView({ token: propToken, _token, userRole = 'a
       const data = await res.json();
       if (data.success) {
         setSingleStudent(data.standard_report);
+        // Nursery pupils DEFAULT to the Nursery template; the teacher
+        // can switch designs freely (unlocked 2026-12-09).
+        if (data.standard_report.template) {
+          setSelectedTemplate(data.standard_report.template);
+        } else if (isNurseryReport(data.standard_report)) {
+          setSelectedTemplate('NURSERY');
+        }
       } else {
         alert(data.message || 'Report card not found.');
       }
@@ -412,9 +419,8 @@ export default function BroadsheetView({ token: propToken, _token, userRole = 'a
 
   // Template renderer helper
   const renderTemplateComponent = (data) => {
-    // Nursery pupils always print on the Nursery template (Abiodun, 2026-12-07).
     let el;
-    switch (isNurseryReport(data) ? 'NURSERY' : selectedTemplate) {
+    switch (selectedTemplate) {
       case 'CHERITH':
         el = <CherithClassicTemplate data={data} />;
         break;

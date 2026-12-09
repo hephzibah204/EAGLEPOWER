@@ -2235,6 +2235,12 @@ export default function PortalDashboard({
           setStandardReport(d.standard_report);
           if (d.standard_report.template) {
             setStudentSelectedTemplate(d.standard_report.template);
+          } else if (isNurseryReport(d.standard_report)) {
+            // Nursery pupils DEFAULT to the Nursery template, but the
+            // teacher can switch to any other design (unlocked on
+            // Abiodun's order, 2026-12-09; the 2026-12-07 forcing made
+            // the dropdown look dead on nursery cards).
+            setStudentSelectedTemplate('NURSERY');
           }
         }
         return;
@@ -8622,10 +8628,8 @@ export default function PortalDashboard({
 
                       <span className="text-slate-400 font-bold ml-1">Template:</span>
                       <select
-                        value={isNurseryReport(standardReport) ? 'NURSERY' : studentSelectedTemplate}
+                        value={studentSelectedTemplate}
                         onChange={(e) => setStudentSelectedTemplate(e.target.value)}
-                        disabled={isNurseryReport(standardReport)}
-                        title={isNurseryReport(standardReport) ? 'Nursery pupils always use the Nursery template' : undefined}
                         className="bg-indigo-900 border border-indigo-700 text-amber-300 font-bold px-2.5 py-1.5 rounded-xl outline-none disabled:opacity-60"
                       >
                         <option value="ELITE">Elite Modern (Glass)</option>
@@ -8671,9 +8675,10 @@ export default function PortalDashboard({
                     <div className="flex justify-center bg-slate-950/70 p-4 rounded-3xl border border-slate-800 overflow-x-auto">
                       <div className={`bg-white shadow-2xl rounded-2xl overflow-hidden print:shadow-none p-1${reportOrientation === 'landscape' ? ' rc-landscape' : ''}`}>
                         {(() => {
-                          // Nursery pupils always print on the Nursery template,
-                          // whatever design was last selected (Abiodun, 2026-12-07).
-                          switch (isNurseryReport(standardReport) ? 'NURSERY' : studentSelectedTemplate) {
+                          // The teacher's selected template is used for every
+                          // pupil; nursery pupils merely default to NURSERY
+                          // when their card loads (unlocked 2026-12-09).
+                          switch (studentSelectedTemplate) {
                             case 'CHERITH': return <CherithClassicTemplate data={standardReport} />;
                             case 'ALQALAM': return <AlQalamClassicTemplate data={standardReport} />;
                             case 'PRIMARY': return <PrimarySchoolTemplate data={standardReport} />;

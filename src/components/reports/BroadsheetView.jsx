@@ -25,8 +25,9 @@ import { AlQalamClassicTemplate } from './AlQalamClassicTemplate';
 import { ClassicProfessionalTemplate } from './ClassicProfessionalTemplate';
 import { PrimarySchoolTemplate } from './PrimarySchoolTemplate';
 import { NurseryColorfulTemplate } from './NurseryColorfulTemplate';
+import { NurseryFullTemplate } from './NurseryFullTemplate';
 import { AnnualCumulativeTemplate } from './AnnualCumulativeTemplate';
-import { isNurseryReport } from './shared';
+import { isNurseryReport, defaultTemplateForReport } from './shared';
 import ShareReportModal from './ShareReportModal';
 import { getApiBase, getSessionToken, apiFetch as fetch } from '../../config/api';
 
@@ -156,7 +157,9 @@ export default function BroadsheetView({ token: propToken, _token, userRole = 'a
   useEffect(() => {
     if (!broadsheet?.class_info) return;
     const name = (broadsheet.class_info.name || '').toLowerCase();
-    if (name.includes('nursery') || name.includes('reception') || name.includes('creche')) {
+    if (name.includes('creche') || name.includes('pre-nursery') || name.includes('prenursery')) {
+      setSelectedTemplate('CRECHE');
+    } else if (name.includes('nursery') || name.includes('reception')) {
       setSelectedTemplate('NURSERY');
     } else if (name.includes('primary') || name.includes('basic')) {
       setSelectedTemplate('PRIMARY');
@@ -342,12 +345,14 @@ export default function BroadsheetView({ token: propToken, _token, userRole = 'a
       const data = await res.json();
       if (data.success) {
         setSingleStudent(data.standard_report);
-        // Nursery pupils DEFAULT to the Nursery template; the teacher
-        // can switch designs freely (unlocked 2026-12-09).
+        // Early-years pupils DEFAULT to their stage's template -
+        // Creche/Pre-Nursery the colourful card, Nursery 1-3 the full
+        // report; the teacher can switch freely (unlocked 2026-12-09).
         if (data.standard_report.template) {
           setSelectedTemplate(data.standard_report.template);
-        } else if (isNurseryReport(data.standard_report)) {
-          setSelectedTemplate('NURSERY');
+        } else {
+          const dt = defaultTemplateForReport(data.standard_report);
+          if (dt) setSelectedTemplate(dt);
         }
       } else {
         alert(data.message || 'Report card not found.');
@@ -431,6 +436,9 @@ export default function BroadsheetView({ token: propToken, _token, userRole = 'a
         el = <PrimarySchoolTemplate data={data} />;
         break;
       case 'NURSERY':
+        el = <NurseryFullTemplate data={data} />;
+        break;
+      case 'CRECHE':
         el = <NurseryColorfulTemplate data={data} />;
         break;
       case 'CLASSIC':
@@ -490,7 +498,8 @@ export default function BroadsheetView({ token: propToken, _token, userRole = 'a
                 <option value="CHERITH">Legacy Standard (Cherith)</option>
                 <option value="ALQALAM">Heritage Classic (Al Qalam)</option>
                 <option value="PRIMARY">Primary School Theme</option>
-                <option value="NURSERY">Nursery Colorful</option>
+                <option value="NURSERY">Nursery Full Report</option>
+                <option value="CRECHE">Creche Colorful</option>
                 <option value="CLASSIC">Classic Professional</option>
                 <option value="ANNUAL">Annual Cumulative</option>
               </select>
@@ -582,7 +591,8 @@ export default function BroadsheetView({ token: propToken, _token, userRole = 'a
                 <option value="CHERITH">Legacy Standard (Cherith)</option>
                 <option value="ALQALAM">Heritage Classic (Al Qalam)</option>
                 <option value="PRIMARY">Primary School Theme</option>
-                <option value="NURSERY">Nursery Colorful</option>
+                <option value="NURSERY">Nursery Full Report</option>
+                <option value="CRECHE">Creche Colorful</option>
                 <option value="CLASSIC">Classic Professional</option>
                 <option value="ANNUAL">Annual Cumulative</option>
               </select>
@@ -744,7 +754,8 @@ export default function BroadsheetView({ token: propToken, _token, userRole = 'a
                 <option value="CHERITH">Cherith Legacy Standard</option>
                 <option value="ALQALAM">Al Qalam Heritage</option>
                 <option value="PRIMARY">Primary School Theme</option>
-                <option value="NURSERY">Nursery Colorful</option>
+                <option value="NURSERY">Nursery Full Report</option>
+                <option value="CRECHE">Creche Colorful</option>
                 <option value="CLASSIC">Classic Professional</option>
                 <option value="ANNUAL">Annual Cumulative</option>
               </select>

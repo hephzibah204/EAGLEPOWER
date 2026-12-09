@@ -149,6 +149,19 @@ export function isNurseryReport(data) {
   return div.includes('nursery') || div.includes('creche') || div.includes('pre-nursery') || div.includes('eyfs');
 }
 
+// Creche and Pre-Nursery are play-based: their card is the colourful
+// developmental one. Nursery 1-3 do scored work (CA + exam), so their
+// card is the full report (Abiodun, 2026-12-09).
+export function isCrecheReport(data) {
+  const cls = `${data?.student?.className || ''}`.toLowerCase();
+  return cls.includes('creche') || cls.includes('crèche') || cls.includes('pre-nursery') || cls.includes('prenursery');
+}
+
+export function defaultTemplateForReport(data) {
+  if (!isNurseryReport(data)) return null;
+  return isCrecheReport(data) ? 'CRECHE' : 'NURSERY';
+}
+
 // Map EaglePower's standard_report payload onto the Dossier ReportData
 // shape the ported templates consume. Only real payload values are mapped;
 // anything the payload does not carry stays undefined and the templates

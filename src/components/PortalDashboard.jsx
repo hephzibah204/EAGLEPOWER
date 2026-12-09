@@ -83,9 +83,10 @@ import { CherithClassicTemplate } from './reports/CherithClassicTemplate';
 import { AlQalamClassicTemplate } from './reports/AlQalamClassicTemplate';
 import { PrimarySchoolTemplate } from './reports/PrimarySchoolTemplate';
 import { NurseryColorfulTemplate } from './reports/NurseryColorfulTemplate';
+import { NurseryFullTemplate } from './reports/NurseryFullTemplate';
 import { ClassicProfessionalTemplate } from './reports/ClassicProfessionalTemplate';
 import { AnnualCumulativeTemplate } from './reports/AnnualCumulativeTemplate';
-import { isNurseryReport } from './reports/shared';
+import { isNurseryReport, defaultTemplateForReport } from './reports/shared';
 import ExecutiveReportingCockpit from './ExecutiveReportingCockpit';
 import StudentMasterConsole from './superadmin/modules/StudentMasterConsole';
 import CurriculumArchitect from './superadmin/modules/CurriculumArchitect';
@@ -2235,12 +2236,14 @@ export default function PortalDashboard({
           setStandardReport(d.standard_report);
           if (d.standard_report.template) {
             setStudentSelectedTemplate(d.standard_report.template);
-          } else if (isNurseryReport(d.standard_report)) {
-            // Nursery pupils DEFAULT to the Nursery template, but the
-            // teacher can switch to any other design (unlocked on
-            // Abiodun's order, 2026-12-09; the 2026-12-07 forcing made
-            // the dropdown look dead on nursery cards).
-            setStudentSelectedTemplate('NURSERY');
+          } else {
+            // Early-years pupils DEFAULT to their stage's template -
+            // Creche/Pre-Nursery to the colourful card, Nursery 1-3 to
+            // the full report - but the teacher can switch to any other
+            // design (unlocked on Abiodun's order, 2026-12-09; the
+            // 2026-12-07 forcing made the dropdown look dead).
+            const dt = defaultTemplateForReport(d.standard_report);
+            if (dt) setStudentSelectedTemplate(dt);
           }
         }
         return;
@@ -8636,7 +8639,8 @@ export default function PortalDashboard({
                         <option value="CHERITH">Cherith Legacy Standard</option>
                         <option value="ALQALAM">Al Qalam Heritage</option>
                         <option value="PRIMARY">Primary School Theme</option>
-                        <option value="NURSERY">Nursery Colorful</option>
+                        <option value="NURSERY">Nursery Full Report</option>
+                        <option value="CRECHE">Creche Colorful</option>
                         <option value="CLASSIC">Classic Professional</option>
                         <option value="ANNUAL">Annual Cumulative</option>
                       </select>
@@ -8682,7 +8686,8 @@ export default function PortalDashboard({
                             case 'CHERITH': return <CherithClassicTemplate data={standardReport} />;
                             case 'ALQALAM': return <AlQalamClassicTemplate data={standardReport} />;
                             case 'PRIMARY': return <PrimarySchoolTemplate data={standardReport} />;
-                            case 'NURSERY': return <NurseryColorfulTemplate data={standardReport} />;
+                            case 'NURSERY': return <NurseryFullTemplate data={standardReport} />;
+                            case 'CRECHE': return <NurseryColorfulTemplate data={standardReport} />;
                             case 'CLASSIC': return <ClassicProfessionalTemplate data={standardReport} />;
                             case 'ANNUAL': return <AnnualCumulativeTemplate data={standardReport} />;
                             default: return <EliteModernTemplate data={standardReport} />;

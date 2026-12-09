@@ -1,8 +1,10 @@
 import React from 'react';
 import { cn, toDossierReport } from './shared';
 
-
-
+// The CRECHE card (template key 'CRECHE'): Creche and Pre-Nursery are
+// assessed by observation, so this playful design shows developmental
+// grades and remarks only. Nursery 1-3 do scored work and use the full
+// report (NurseryFullTemplate) - Abiodun, 2026-12-09.
 export const NurseryColorfulTemplate = ({ data }) => {
   data = toDossierReport(data);
   const { school, student, scores, extras, grades } = data;
@@ -10,12 +12,12 @@ export const NurseryColorfulTemplate = ({ data }) => {
   const colors = ['bg-rose-100 text-rose-700 border-rose-200', 'bg-amber-100 text-amber-700 border-amber-200', 'bg-emerald-100 text-emerald-700 border-emerald-200', 'bg-sky-100 text-sky-700 border-sky-200', 'bg-violet-100 text-violet-700 border-violet-200'];
 
   return (
-    <div className="bg-white w-[210mm] max-w-[210mm] p-[6mm] box-border font-sans text-gray-800 mx-auto print:m-0 print:shadow-none relative flex flex-col">
+    <div className="bg-white w-full max-w-[210mm] print:w-[210mm] p-[6mm] box-border font-sans text-gray-800 mx-auto print:m-0 print:shadow-none relative flex flex-col">
       <style>{`
         .t-muted { color: #5b6b82; }
         .t-faint { color: #7c8da6; }
         .t-faint2 { color: #94a3b8; }
-        .t-accent5 { color: $#fde68a; }
+        .t-accent5 { color: #fde68a; }
 
         @media print {
           @page {
@@ -66,7 +68,7 @@ export const NurseryColorfulTemplate = ({ data }) => {
           </div>
 
           {/* Scores Grid */}
-          <div className="grid grid-cols-2 gap-2 mb-3">
+          <div className="grid grid-cols-1 min-[480px]:grid-cols-2 print:grid-cols-2 gap-2 mb-3">
              {Object.entries(scores).length === 0 ? (
                <p className="col-span-2 text-center text-[11px] font-bold text-gray-400 italic py-3">No assessments recorded for this term yet.</p>
              ) : Object.entries(scores).map(([subject, score], idx) => (

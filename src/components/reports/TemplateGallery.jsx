@@ -5,6 +5,7 @@ import { AlQalamClassicTemplate } from './AlQalamClassicTemplate';
 import { ClassicProfessionalTemplate } from './ClassicProfessionalTemplate';
 import { PrimarySchoolTemplate } from './PrimarySchoolTemplate';
 import { NurseryColorfulTemplate } from './NurseryColorfulTemplate';
+import { NurseryFullTemplate } from './NurseryFullTemplate';
 import { AnnualCumulativeTemplate } from './AnnualCumulativeTemplate';
 import { Layout, CheckCircle, Sparkles, Check, RefreshCw, Info } from 'lucide-react';
 import { getApiBase, getSessionToken, apiFetch as fetch } from '../../config/api';
@@ -83,7 +84,8 @@ const templates = [
   { id: 'CHERITH', name: 'Legacy Standard (Cherith)', desc: 'Full traditional Nigerian broadsheet with Cognitive, Affective & Psychomotor domains' },
   { id: 'ALQALAM', name: 'Heritage Classic (Al Qalam)', desc: 'Dual-domain character, moral conduct and WAEC academic mastery layout' },
   { id: 'PRIMARY', name: 'Primary School Theme', desc: 'Vibrant sky-blue themed report card designed for Primary 1 – 6 pupils' },
-  { id: 'NURSERY', name: 'Nursery Colorful', desc: 'Playful early childhood developmental milestones for Creche & Nursery' },
+  { id: 'NURSERY', name: 'Nursery Full Report', desc: 'Complete scored report card for Nursery 1-3: marks, average, position, attendance and behaviour domains' },
+  { id: 'CRECHE', name: 'Creche Colorful', desc: 'Playful developmental card for Creche & Pre-Nursery, assessed by observation' },
   { id: 'CLASSIC', name: 'Classic Professional', desc: 'Double-bordered formal serif monochrome print template' },
   { id: 'ANNUAL', name: 'Annual Cumulative', desc: 'Full-session cumulative sheet: all three term totals per subject, annual average, rank and promotion decision' }
 ];
@@ -141,6 +143,8 @@ export const TemplateGallery = ({ selectedTemplate = 'ELITE', onSelectTemplate, 
       case 'PRIMARY':
         return <PrimarySchoolTemplate data={data} />;
       case 'NURSERY':
+        return <NurseryFullTemplate data={data} />;
+      case 'CRECHE':
         return <NurseryColorfulTemplate data={data} />;
       case 'CLASSIC':
         return <ClassicProfessionalTemplate data={data} />;

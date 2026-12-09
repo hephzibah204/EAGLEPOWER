@@ -28,7 +28,7 @@ const auditLogStore = [
 // WhatsApp bot location. The bot moved from Fly.io to the school's own
 // Oracle server on 2026-12-09 after Fly's charges; WHATSAPP_BOT_URL can
 // override the address without a code change.
-const whatsappBotBase = (env) => (env && env.WHATSAPP_BOT_URL) || 'http://bot.eaglepowerschools.com.ng:8080';
+const whatsappBotBase = (env) => (env && env.WHATSAPP_BOT_URL) || 'https://bot.eaglepowerschools.com.ng';
 
 const attendanceStore = new Map();
 

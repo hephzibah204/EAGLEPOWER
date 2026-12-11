@@ -1186,6 +1186,21 @@ async function saveUserCredential(env, username, password) {
   credentialMemory.set(key, cred);
 }
 
+// Managed staff (HR module) carry a SECOND credential in hr_staff, and
+// the HR login path checks that one first. A reset or password change
+// that only updates user_credentials leaves the old password in force
+// there, so the teacher still cannot sign in (Nwarisi Nneka,
+// 2026-12-11: two resets landed, login kept refusing with no failed
+// attempts recorded). Keep both stores in step on every password set.
+async function syncHrCredential(env, user, password) {
+  if (!env?.HR_DB || !user) return;
+  try {
+    const cred = await passwordHash(String(password || '').trim());
+    await env.HR_DB.prepare("UPDATE hr_staff SET credential_json = ?1 WHERE username = ?2 OR json_extract(user_json, '$.id') = ?3")
+      .bind(JSON.stringify(cred), String(user.username || '').toLowerCase(), user.id).run();
+  } catch {}
+}
+
 async function verifyUserCredential(env, username, password) {
   const cred = await getUserCredential(env, username);
   if (!cred) return false;
@@ -2315,6 +2330,7 @@ async function handleRequest(context, dbData) {
     }
 
     await saveUserCredential(env, credKey, new_password);
+    await syncHrCredential(env, tokenUser, new_password);
 
     auditLogStore.unshift({
       id: auditLogStore.length + 101,
@@ -2808,6 +2824,7 @@ async function handleRequest(context, dbData) {
       return jsonResponse({ success: false, message: 'User account not found.' }, 404);
     }
     await saveUserCredential(env, target.username, newPassword);
+    await syncHrCredential(env, target, newPassword);
     // Drop any pending forced-change token for the account so the reset
     // password is the single way in.
     const targetKey = String(target.username || '').toLowerCase();

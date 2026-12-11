@@ -130,7 +130,7 @@ export async function handleHr(context, baseline, legacy) {
       try { await env.DB.prepare('UPDATE pwd_change_tokens SET attempts = attempts + 1 WHERE token_hash = ?').bind(tokenHash).run(); } catch {}
       return fail(bad, 400);
     }
-    const credential = await passwordHash(newPassword);
+    const credential = await passwordHash(newPassword.trim());
     // Persist to the HR credential store when the user has a staff record,
     // and always to the edge credential store the legacy login checks.
     const staffRec = data.staff.find(s => s.staff_no === target.reference_id);
@@ -158,9 +158,26 @@ export async function handleHr(context, baseline, legacy) {
       if (path.endsWith('executive-login') || body.portal_source === 'executive') return fail('Use the staff portal to sign in with this account.', 403);
       if (Number(match.user.is_active) === 0 || Number(match.record.is_active) === 0) return fail('This staff account is inactive. Contact the school administrator.', 403);
       if (match.credential) {
-        const attempt = await passwordHash(String(body.password || ''), match.credential.salt);
-        if (attempt.hash !== match.credential.hash) return fail('Invalid username or password.', 401);
-        if (GENERIC_PASSWORDS.includes(String(body.password || ''))) {
+        // Same lockout store and policy as the legacy login (5 failures,
+        // 15 minutes). This path used to record nothing, so a managed
+        // teacher locked out by a stale credential left no trace.
+        const lockKey = `user:${String(match.user.username || '').toLowerCase()}`;
+        const lockRow = env.DB ? await env.DB.prepare('SELECT fail_count, locked_until FROM login_lockouts WHERE key = ?').bind(lockKey).first().catch(() => null) : null;
+        if (lockRow && Number(lockRow.locked_until) > Date.now()) {
+          return fail(`Too many failed sign-in attempts. Try again in ${Math.ceil((Number(lockRow.locked_until) - Date.now()) / 60000)} minute(s), or ask the school administrator to reset your password.`, 423);
+        }
+        const attempt = await passwordHash(String(body.password || '').trim(), match.credential.salt);
+        if (attempt.hash !== match.credential.hash) {
+          if (env.DB) {
+            const count = (Number(lockRow?.fail_count) || 0) + 1;
+            const lockedUntil = count >= 5 ? Date.now() + 15 * 60000 : 0;
+            await env.DB.prepare('INSERT INTO login_lockouts (key, fail_count, locked_until, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET fail_count = excluded.fail_count, locked_until = excluded.locked_until, updated_at = excluded.updated_at')
+              .bind(lockKey, count, lockedUntil, Date.now()).run().catch(() => {});
+          }
+          return fail('Invalid username or password.', 401);
+        }
+        if (env.DB) await env.DB.prepare('DELETE FROM login_lockouts WHERE key = ?').bind(lockKey).run().catch(() => {});
+        if (GENERIC_PASSWORDS.includes(String(body.password || '').trim())) {
           const changeToken = await issueChangeToken(env, match.user);
           if (changeToken) return reply({ success: true, session: false, must_change_password: true, change_token: changeToken, message: 'You signed in with the default password. Set a new personal password to continue.', user: publicUser(match.user) }, 200);
         }

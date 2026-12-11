@@ -656,6 +656,25 @@ function computeEntryScores(scheme, entry, division) {
   return { ca1_score: ca1, ca2_score: ca2, project_score: project, ca_score: ca, exam_score: exam, total_score: total, grade: graded.grade, remark: graded.remark };
 }
 
+// A mark row is a PLACEHOLDER when no component was ever entered for it:
+// the gradebook grid saves a row for every pupil x subject cell, so a
+// subject a senior pupil does not offer arrives as ca1/ca2/project null
+// with exam/total defaulted to 0. Counting placeholder rows divides the
+// pupil's average by every subject listed for the class (SS: 18 subjects
+// -> total over 1,800) instead of the subjects the pupil actually does
+// (9 -> over 900, 10 -> over 1,000). Adaeze's report, 2026-12-11.
+// A genuine zero has its components entered as 0 and still counts; an
+// exam-only or combined-CA entry (components null, real total) counts.
+function isScoredMark(m) {
+  if (!m) return false;
+  const entered = (v) => v !== null && v !== undefined && v !== '';
+  if (entered(m.ca1_score) || entered(m.ca2_score) || entered(m.project_score)) return true;
+  const exam = Number(m.exam_score);
+  if (Number.isFinite(exam) && exam !== 0) return true;
+  const total = Number(m.total_score);
+  return Number.isFinite(total) && total !== 0;
+}
+
 async function loadMergedMarks(env, dbData) {
   const storeMap = await loadStoreMap(env, 'marks_store');
   // Stored (teacher-saved) marks come first so they win over baseline rows.
@@ -3768,7 +3787,8 @@ async function handleRequest(context, dbData) {
     const marks = allMarks.filter(m =>
       studentIds.has(String(m.student_id)) &&
       String(m.session || '2026/2027') === String(session) &&
-      String(m.term || 'First Term') === String(term)
+      String(m.term || 'First Term') === String(term) &&
+      isScoredMark(m)
     );
     const subjectName = (id) => (dbData.subjects || []).find(su => String(su.id) === String(id))?.name || null;
     const subjects = [...new Set(marks.map(m => subjectName(m.subject_id)).filter(Boolean))].sort();
@@ -4254,7 +4274,8 @@ async function handleRequest(context, dbData) {
     const termMarksOf = (sid) => allMarks.filter(m =>
       String(m.student_id) === String(sid) &&
       String(m.session || '2026/2027') === rcSession &&
-      String(m.term || 'First Term') === rcTerm
+      String(m.term || 'First Term') === rcTerm &&
+      isScoredMark(m)
     );
     const subjectOf = (mid) => subjectsMerged.find(s2 => String(s2.id) === String(mid))
       || { id: mid, name: 'Subject ' + mid, code: 'SUB', category: '' };
@@ -4269,26 +4290,28 @@ async function handleRequest(context, dbData) {
       }, 404);
     }
 
-    // Class ranking, reference rules: only pupils with a COMPLETE set of
-    // subjects for the term are ranked; equal averages share a rank.
+    // Class ranking: every pupil with at least one scored subject is
+    // ranked on their average over the subjects they actually do.
+    // Senior pupils offer different elective sets (9-10 of 18 listed),
+    // so a "complete set" rule either excludes them or ranks them on
+    // placeholder zeros; equal averages share a rank.
     const classmates = (dbData.students || []).filter(s2 =>
       String(s2.class_id) === String(student.class_id) && Number(s2.is_active ?? 1) !== 0);
     const classmateIds = new Set(classmates.map(s2 => String(s2.id)));
     const termMarksByStudent = new Map();
     for (const cid of classmateIds) termMarksByStudent.set(cid, termMarksOf(cid));
-    const subjectCount = new Set([...termMarksByStudent.values()].flatMap(ms => ms.map(m => String(m.subject_id)))).size;
-    const completeAverages = [...termMarksByStudent.entries()]
-      .filter(([, ms]) => subjectCount > 0 && new Set(ms.map(m => String(m.subject_id))).size === subjectCount)
+    const rankedAverages = [...termMarksByStudent.entries()]
+      .filter(([, ms]) => ms.length > 0)
       .map(([cid, ms]) => ({ cid, average: ms.reduce((a, m) => a + markTotal(m), 0) / ms.length }))
       .sort((a, b) => b.average - a.average || (a.cid < b.cid ? -1 : 1));
     const ranks = new Map();
     let prevAvg = null, prevRank = 0;
-    completeAverages.forEach((row, i) => {
+    rankedAverages.forEach((row, i) => {
       const rank = row.average === prevAvg ? prevRank : i + 1;
       ranks.set(row.cid, rank);
       prevAvg = row.average; prevRank = rank;
     });
-    const rankableCount = completeAverages.length;
+    const rankableCount = rankedAverages.length;
     const myPosition = ranks.get(String(student.id)) ?? null;
 
     // Per-subject positions among classmates (same tie rule).
@@ -4373,7 +4396,7 @@ async function handleRequest(context, dbData) {
     // Annual progression across the session's three terms.
     const TERMS = ['First Term', 'Second Term', 'Third Term'];
     const sessionMarks = allMarks.filter(m =>
-      String(m.student_id) === String(student.id) && String(m.session || '2026/2027') === rcSession);
+      String(m.student_id) === String(student.id) && String(m.session || '2026/2027') === rcSession && isScoredMark(m));
     const annualGroup = {};
     for (const m of sessionMarks) {
       const name = subjectOf(m.subject_id).name;
@@ -4390,12 +4413,9 @@ async function handleRequest(context, dbData) {
       const g = gradeForDivision(annualAvg, division);
       return { subject: subName, term1: t1, term2: t2, term3: t3, annual_average: annualAvg, annual_grade: g.grade, annual_remark: g.remark };
     });
-    const expectedAnnualSubjects = new Set(
-      allMarks.filter(m => classmateIds.has(String(m.student_id)) && String(m.session || '2026/2027') === rcSession)
-        .map(m => String(m.subject_id))
-    ).size;
-    const annualComplete = expectedAnnualSubjects > 0
-      && subjectsAnnualMatrix.length === expectedAnnualSubjects
+    // Complete means every subject THIS pupil does has all three terms;
+    // the class-wide subject list includes electives they never offered.
+    const annualComplete = subjectsAnnualMatrix.length > 0
       && subjectsAnnualMatrix.every(item => item.term1 !== null && item.term2 !== null && item.term3 !== null);
     const annualCumulativeAverage = subjectsAnnualMatrix.length
       ? parseFloat((subjectsAnnualMatrix.reduce((a, b) => a + b.annual_average, 0) / subjectsAnnualMatrix.length).toFixed(1))
@@ -4657,7 +4677,7 @@ async function handleRequest(context, dbData) {
     const studentIds = new Set(classStudents.map(s2 => String(s2.id)));
     const TERMS = ['First Term', 'Second Term', 'Third Term'];
     const allMarks = await loadMergedMarks(env, dbData);
-    const marks = allMarks.filter(m => studentIds.has(String(m.student_id)) && String(m.session || '2026/2027') === String(session));
+    const marks = allMarks.filter(m => studentIds.has(String(m.student_id)) && String(m.session || '2026/2027') === String(session) && isScoredMark(m));
 
     const rows = classStudents.map(st => {
       const mine = marks.filter(m => String(m.student_id) === String(st.id));

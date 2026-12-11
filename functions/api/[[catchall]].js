@@ -1172,7 +1172,10 @@ async function getUserCredential(env, username) {
 
 async function saveUserCredential(env, username, password) {
   const key = String(username || '').toLowerCase();
-  const cred = await passwordHash(password);
+  // Trim at the choke point: a password set with a stray leading or
+  // trailing space (easy on a phone keyboard) could never be typed
+  // back reliably. Login trims the same way, so both sides agree.
+  const cred = await passwordHash(String(password || '').trim());
   if (env && env.DB) {
     await ensureAuthTables(env);
     try {
@@ -1186,7 +1189,7 @@ async function saveUserCredential(env, username, password) {
 async function verifyUserCredential(env, username, password) {
   const cred = await getUserCredential(env, username);
   if (!cred) return false;
-  const attempt = await passwordHash(String(password || ''), cred.salt);
+  const attempt = await passwordHash(String(password || '').trim(), cred.salt);
   return attempt.hash === cred.hash;
 }
 
@@ -2115,18 +2118,19 @@ async function handleRequest(context, dbData) {
       }
       let isValidPass = false;
       let usedGeneric = false;
+      const loginPassword = String(password || '').trim();
       if (STAFF_ROLES.includes(matchedUser.role)) {
         const credKey = (matchedUser.username || '').toLowerCase();
         if (await getUserCredential(env, credKey)) {
           // An individual password, once set, is the ONLY password.
-          isValidPass = await verifyUserCredential(env, credKey, password || '');
-        } else if ((STAFF_GENERIC_BY_ROLE[matchedUser.role] || []).includes(password)) {
+          isValidPass = await verifyUserCredential(env, credKey, loginPassword);
+        } else if ((STAFF_GENERIC_BY_ROLE[matchedUser.role] || []).includes(loginPassword)) {
           isValidPass = true;
           usedGeneric = true;
         }
       }
-      else if (matchedUser.role === 'student' && (password === 'Eagle2025!' || password === matchedUser.username || password === matchedUser.reference_id)) isValidPass = true;
-      else if (matchedUser.role === 'parent' && (password === 'EagleParent2025!' || password === 'Eagle2025!' || password === matchedUser.reference_id)) isValidPass = true;
+      else if (matchedUser.role === 'student' && (loginPassword === 'Eagle2025!' || loginPassword === matchedUser.username || loginPassword === matchedUser.reference_id)) isValidPass = true;
+      else if (matchedUser.role === 'parent' && (loginPassword === 'EagleParent2025!' || loginPassword === 'Eagle2025!' || loginPassword === matchedUser.reference_id)) isValidPass = true;
 
       if (isValidPass && usedGeneric) {
         await clearLoginFailure(env, loginLockKey);
@@ -2160,6 +2164,12 @@ async function handleRequest(context, dbData) {
       }
 
       if (!isValidPass) await recordLoginFailure(env, loginLockKey, request.headers.get('cf-connecting-ip') || '');
+    } else if (cleanUser) {
+      // Unknown identifier: record the attempt so a teacher typing the
+      // wrong username is visible in the lockout table instead of
+      // leaving no trace (Nwarisi Nneka case, 2026-12-11: resets landed,
+      // no failures recorded, cause invisible). Response stays generic.
+      await recordLoginFailure(env, `attempt:${cleanUser}`, request.headers.get('cf-connecting-ip') || '');
     }
 
     return jsonResponse({

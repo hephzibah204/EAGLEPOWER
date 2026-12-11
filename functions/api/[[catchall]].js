@@ -686,6 +686,13 @@ function computeEntryScores(scheme, entry, division) {
   }
   const exam = clampScore(entry.exam_score || 0, scheme.examMax);
   const total = ca + exam;
+  // An all-zero entry is a blank grid cell, not a taken subject: store
+  // it as a placeholder (null components) so saving a class grid never
+  // invents a subject for pupils who do not offer it.
+  if (total === 0) {
+    const gradedZero = gradeForDivision(0, division);
+    return { ca1_score: null, ca2_score: null, project_score: null, ca_score: 0, exam_score: 0, total_score: 0, grade: gradedZero.grade, remark: gradedZero.remark };
+  }
   // Grade on the class division's own scale (Primary Mastery, BECE, EYFS,
   // WAEC) - previously every division was graded on the WAEC bands, so a
   // Primary pupil's 83 was stored as A1 instead of A+.
@@ -693,23 +700,25 @@ function computeEntryScores(scheme, entry, division) {
   return { ca1_score: ca1, ca2_score: ca2, project_score: project, ca_score: ca, exam_score: exam, total_score: total, grade: graded.grade, remark: graded.remark };
 }
 
-// A mark row is a PLACEHOLDER when no component was ever entered for it:
-// the gradebook grid saves a row for every pupil x subject cell, so a
-// subject a senior pupil does not offer arrives as ca1/ca2/project null
-// with exam/total defaulted to 0. Counting placeholder rows divides the
-// pupil's average by every subject listed for the class (SS: 18 subjects
-// -> total over 1,800) instead of the subjects the pupil actually does
-// (9 -> over 900, 10 -> over 1,000). Adaeze's report, 2026-12-11.
-// A genuine zero has its components entered as 0 and still counts; an
-// exam-only or combined-CA entry (components null, real total) counts.
+// A mark row counts as a subject the pupil TAKES only when something
+// was actually scored in it. The gradebook grid saves a row for every
+// pupil x subject cell: subjects a senior pupil does not offer arrive
+// as placeholders (components null, exam/total 0) OR as all-zero rows
+// when a subject teacher saves the class grid and blank cells land as
+// 0 (SS3 Marketing, 2026-12-11: 12 pupils who do not offer Marketing
+// each gained a phantom 11th subject, total over 1,100 instead of
+// 1,000 - Adaeze's follow-up report the same day). Counting those rows
+// divides the average by subjects the pupil does not do. So: any
+// component above zero, or a real total (exam-only / combined-CA
+// entries), counts; an all-zero row is not a taken subject.
 function isScoredMark(m) {
   if (!m) return false;
-  const entered = (v) => v !== null && v !== undefined && v !== '';
-  if (entered(m.ca1_score) || entered(m.ca2_score) || entered(m.project_score)) return true;
-  const exam = Number(m.exam_score);
-  if (Number.isFinite(exam) && exam !== 0) return true;
-  const total = Number(m.total_score);
-  return Number.isFinite(total) && total !== 0;
+  const positive = (v) => {
+    const n = Number(v);
+    return v !== null && v !== undefined && v !== '' && Number.isFinite(n) && n > 0;
+  };
+  return positive(m.ca1_score) || positive(m.ca2_score) || positive(m.project_score)
+    || positive(m.ca_score) || positive(m.exam_score) || positive(m.total_score);
 }
 
 // Whole-class result sheets are staff data: they were readable with no

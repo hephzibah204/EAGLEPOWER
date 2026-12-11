@@ -485,7 +485,7 @@ export async function runStaffCommScheduler(env) {
 // Durable record stores (D1 tables classes_store / subjects_store / staff_store):
 // each row holds the full merged record as JSON; deleted=1 hides a baseline record.
 // In-memory maps mirror the same contract when the DB binding is absent.
-const memStores = { classes_store: new Map(), subjects_store: new Map(), staff_store: new Map(), marks_store: new Map(), sections_store: new Map(), report_extras_store: new Map(), school_settings_store: new Map(), enquiries_store: new Map(), invoices_store: new Map(), payments_store: new Map(), visitors_store: new Map(), calls_store: new Map(), complaints_store: new Map() };
+const memStores = { classes_store: new Map(), subjects_store: new Map(), staff_store: new Map(), marks_store: new Map(), sections_store: new Map(), report_extras_store: new Map(), school_settings_store: new Map(), enquiries_store: new Map(), invoices_store: new Map(), payments_store: new Map(), visitors_store: new Map(), calls_store: new Map(), complaints_store: new Map(), students_store: new Map(), users_store: new Map() };
 
 async function loadStoreMap(env, table) {
   if (env && env.DB) {
@@ -692,6 +692,55 @@ function broadsheetGate(dbData, request, cls) {
     return jsonResponse({ success: false, message: 'Access denied: class result sheets are limited to your assigned class.' }, 403);
   }
   return null;
+}
+
+// Leadership-only gate for record management (pupil enrol/edit/transfer,
+// staff onboarding). Returns { user } or { error: Response }.
+function leadershipGate(dbData, request) {
+  const user = resolveTokenUser(dbData, extractPortalToken(request));
+  if (!user) {
+    return { error: jsonResponse({ success: false, message: 'Authentication required.' }, 401) };
+  }
+  if (user.role !== 'admin' && user.role !== 'superadmin') {
+    return { error: jsonResponse({ success: false, message: 'Access denied: only school leadership can manage records.' }, 403) };
+  }
+  return { user };
+}
+
+// Pupil fields the portal forms may set. Admission number and id are
+// identity, never editable here (marks, extras and logins key on them).
+const STUDENT_EDITABLE_FIELDS = [
+  'first_name', 'middle_name', 'last_name', 'gender', 'dob', 'religion',
+  'nationality', 'state_of_origin', 'lga_of_origin', 'mother_tongue',
+  'blood_group', 'genotype', 'allergies', 'medical_conditions',
+  'special_needs', 'emergency_contact_name', 'emergency_contact_phone',
+  'emergency_contact_relationship', 'entry_mode', 'previous_school',
+  'last_class_passed', 'reason_for_transfer', 'guardian_title',
+  'guardian_name', 'guardian_relationship', 'guardian_phone',
+  'guardian_alt_phone', 'guardian_email', 'guardian_occupation',
+  'guardian_office_address', 'address', 'mother_name', 'mother_phone',
+  'mother_email', 'mother_occupation', 'boarding_status',
+  'transport_mode', 'bus_route', 'is_active', 'class_id', 'section_id',
+];
+
+// Applies form edits to a pupil record and keeps class_name/division in
+// step with class_id. Returns the updated record (not yet persisted).
+function applyStudentEdit(dbData, student, body) {
+  const updated = { ...student };
+  for (const field of STUDENT_EDITABLE_FIELDS) {
+    if (body[field] !== undefined) updated[field] = body[field];
+  }
+  if (body.class_id !== undefined && body.class_id !== null && body.class_id !== '') {
+    const cls = (dbData.classes || []).find(c => String(c.id) === String(body.class_id));
+    if (cls) {
+      updated.class_id = cls.id;
+      updated.class_name = cls.name;
+      if (cls.division) updated.division = cls.division;
+    }
+  }
+  if (updated.is_active !== undefined) updated.is_active = Number(updated.is_active) ? 1 : 0;
+  updated.updated_at = new Date().toISOString();
+  return updated;
 }
 
 async function loadMergedMarks(env, dbData) {
@@ -1657,6 +1706,27 @@ async function handleRequest(context, dbData) {
   // patterns are blocked with a strike, before any route runs.
   const threatBlocked = await threatGate(request, env, url);
   if (threatBlocked) return threatBlocked;
+
+  // Pupil and login-account records created or edited through the portal
+  // live in D1 overlay stores (students_store / users_store). Merge them
+  // over the baseline once per request so every route - registry, report
+  // cards, broadsheet, attendance, login - sees the same current records.
+  // The baseline object itself is never mutated. Before this, the pupil
+  // edit form saved to an endpoint that did not exist and enrolment
+  // claimed success while storing nothing (Abiodun, 2026-12-11).
+  try {
+    const [studentsMap, usersMap] = await Promise.all([
+      loadStoreMap(env, 'students_store'),
+      loadStoreMap(env, 'users_store'),
+    ]);
+    if (studentsMap.size || usersMap.size) {
+      dbData = {
+        ...dbData,
+        students: studentsMap.size ? mergeStoredRecords(dbData.students || [], studentsMap) : dbData.students,
+        users: usersMap.size ? mergeStoredRecords(dbData.users || [], usersMap) : dbData.users,
+      };
+    }
+  } catch { /* baseline records apply */ }
 
   // 1. Health Check
   if (path === '/api/health' || path === '/api') {
@@ -3475,42 +3545,58 @@ async function handleRequest(context, dbData) {
   }
 
   if ((path === '/api/students/bulk-promote' || path === '/api/executive/promote-students') && method === 'POST') {
+    const gate = leadershipGate(dbData, request);
+    if (gate.error) return gate.error;
     const { student_ids = [], target_class_id } = body;
-    if (Array.isArray(student_ids) && target_class_id) {
-      const targetClass = (dbData.classes || []).find(c => String(c.id) === String(target_class_id));
-      student_ids.forEach(sid => {
-        const student = (dbData.students || []).find(s => String(s.id) === String(sid));
-        if (student) {
-          student.class_id = Number(target_class_id);
-          if (targetClass) student.class_name = targetClass.name;
-        }
-      });
-      return jsonResponse({
-        success: true,
-        message: `Successfully promoted/reassigned ${student_ids.length} student(s) to ${targetClass?.name || 'target class'}.`,
-        promoted_count: student_ids.length
-      });
+    if (!Array.isArray(student_ids) || student_ids.length === 0 || !target_class_id) {
+      return jsonResponse({ success: false, message: 'Select at least one pupil and a target class.' }, 400);
+    }
+    const classesMerged = mergeStoredRecords(dbData.classes || [], await loadStoreMap(env, 'classes_store'));
+    const targetClass = classesMerged.find(c => String(c.id) === String(target_class_id));
+    if (!targetClass) {
+      return jsonResponse({ success: false, message: 'Target class not found.' }, 404);
+    }
+    let moved = 0;
+    for (const sid of student_ids) {
+      const student = (dbData.students || []).find(s => String(s.id) === String(sid));
+      if (!student) continue;
+      const updated = applyStudentEdit({ ...dbData, classes: classesMerged }, student, { class_id: targetClass.id });
+      await persistMutation(env, 'students_store', updated.id, updated);
+      moved++;
+    }
+    if (moved === 0) {
+      return jsonResponse({ success: false, message: 'None of the selected pupils were found.' }, 404);
     }
     return jsonResponse({
       success: true,
-      message: `Successfully promoted ${student_ids.length} student(s).`,
-      promoted_count: student_ids.length
+      message: `Successfully promoted/reassigned ${moved} student(s) to ${targetClass.name}.`,
+      promoted_count: moved
     });
   }
 
   if (path.startsWith('/api/students/') && path.endsWith('/transfer') && method === 'POST') {
+    const gate = leadershipGate(dbData, request);
+    if (gate.error) return gate.error;
     const sid = path.split('/')[3];
     const { target_class_id, reason } = body;
     const student = (dbData.students || []).find(s => String(s.id) === String(sid));
-    const targetClass = (dbData.classes || []).find(c => String(c.id) === String(target_class_id));
-    if (student && targetClass) {
-      student.class_id = Number(target_class_id);
-      student.class_name = targetClass.name;
+    if (!student) {
+      return jsonResponse({ success: false, message: 'Student not found.' }, 404);
     }
+    const classesMerged = mergeStoredRecords(dbData.classes || [], await loadStoreMap(env, 'classes_store'));
+    const targetClass = classesMerged.find(c => String(c.id) === String(target_class_id));
+    if (!targetClass) {
+      return jsonResponse({ success: false, message: 'Target class not found.' }, 404);
+    }
+    const updated = applyStudentEdit({ ...dbData, classes: classesMerged }, student, {
+      class_id: targetClass.id,
+      ...(reason ? { reason_for_transfer: reason } : {}),
+    });
+    await persistMutation(env, 'students_store', updated.id, updated);
     return jsonResponse({
       success: true,
-      message: `Student transferred to ${targetClass?.name || 'target class'} successfully.`,
-      student
+      message: `${updated.first_name} ${updated.last_name} transferred to ${targetClass.name} successfully.`,
+      student: updated
     });
   }
 
@@ -3693,67 +3779,233 @@ async function handleRequest(context, dbData) {
     return jsonResponse({ success: true, message: 'Subject deleted successfully.' });
   }
 
+  // Pupil enrolment: persists the pupil record (students_store) and
+  // creates the pupil + parent portal logins (users_store) so the
+  // credentials the success screen shows actually sign in. This handler
+  // previously returned success and stored nothing.
   if (path === '/api/students' && method === 'POST') {
-    const { admission_no, first_name, last_name } = body;
+    const gate = leadershipGate(dbData, request);
+    if (gate.error) return gate.error;
+    const admissionNo = String(body.admission_no || '').trim();
+    const firstName = String(body.first_name || '').trim();
+    const lastName = String(body.last_name || '').trim();
+    if (!admissionNo || !firstName || !lastName) {
+      return jsonResponse({ success: false, message: 'Admission number, first name, and last name are required.' }, 400);
+    }
+    const clash = (dbData.students || []).find(s =>
+      String(s.admission_no || '').trim().toLowerCase() === admissionNo.toLowerCase());
+    if (clash) {
+      return jsonResponse({
+        success: false,
+        message: `Admission number ${admissionNo} already belongs to ${clash.first_name} ${clash.last_name}.`
+      }, 409);
+    }
+    const classesMerged = mergeStoredRecords(dbData.classes || [], await loadStoreMap(env, 'classes_store'));
+    const now = new Date().toISOString();
+    const newId = Math.max(0, ...(dbData.students || []).map(s => Number(s.id) || 0)) + 1;
+    let record = {
+      id: newId,
+      admission_no: admissionNo,
+      is_active: 1,
+      admission_date: now.slice(0, 10),
+      enrolled_session: dbData.system?.current_session || '2026/2027',
+      enrolled_term: dbData.system?.current_term || 'First Term',
+      created_at: now,
+      updated_at: now,
+    };
+    record = applyStudentEdit({ ...dbData, classes: classesMerged }, record, body);
+    record.id = newId;
+    record.admission_no = admissionNo;
+    await persistMutation(env, 'students_store', record.id, record);
+
+    const nextUserId = () => Math.max(0, ...(dbData.users || []).map(u => Number(u.id) || 0)) + 1;
+    const fullName = [record.first_name, record.middle_name, record.last_name].filter(Boolean).join(' ');
+    let studentAccount = null;
+    if (!(dbData.users || []).some(u => String(u.username || '').toLowerCase() === admissionNo.toLowerCase())) {
+      const user = {
+        id: nextUserId(), username: admissionNo, role: 'student',
+        reference_id: admissionNo, full_name: fullName,
+        email: record.guardian_email || null, is_active: 1,
+        created_at: now, last_login: null, avatar_url: null, signature_url: null,
+      };
+      await persistMutation(env, 'users_store', user.id, user);
+      dbData.users = [...(dbData.users || []), user];
+      studentAccount = { username: admissionNo, default_password: 'Eagle2025!' };
+    }
+    let parentAccount = null;
+    const guardianPhone = String(record.guardian_phone || '').replace(/[^\d+]/g, '');
+    if (guardianPhone) {
+      const existingParent = (dbData.users || []).find(u =>
+        u.role === 'parent' && String(u.username || '').replace(/\D/g, '').endsWith(guardianPhone.replace(/\D/g, '').slice(-10)));
+      if (!existingParent) {
+        const user = {
+          id: nextUserId(), username: guardianPhone, role: 'parent',
+          reference_id: admissionNo,
+          full_name: record.guardian_name || `Parent of ${fullName}`,
+          email: record.guardian_email || null, is_active: 1,
+          created_at: now, last_login: null, avatar_url: null, signature_url: null,
+        };
+        await persistMutation(env, 'users_store', user.id, user);
+        parentAccount = { username: guardianPhone, default_password: 'EagleParent2025!' };
+      } else {
+        parentAccount = { username: existingParent.username, default_password: 'EagleParent2025!' };
+      }
+    }
     return jsonResponse({
       success: true,
-      message: 'Student enrolled and portal access granted successfully.',
-      student: {
-        id: (dbData.students?.length || 96) + 1,
-        admission_no: admission_no || 'EPS/2026/099',
-        full_name: `${first_name || 'New'} ${last_name || 'Student'}`
-      }
+      message: `${fullName} enrolled successfully.`,
+      student: record,
+      student_account: studentAccount,
+      parent_account: parentAccount,
+    }, 201);
+  }
+
+  // Pupil record edit (Student Master Console "Save Dossier Changes" and
+  // the registry Edit button). The console always called this endpoint;
+  // it never existed on the edge, so saves silently went nowhere.
+  if (/^\/api\/students\/[^/]+$/.test(path) && (method === 'PUT' || method === 'PATCH')) {
+    const gate = leadershipGate(dbData, request);
+    if (gate.error) return gate.error;
+    const sid = decodeURIComponent(path.split('/')[3] || '');
+    const student = (dbData.students || []).find(s =>
+      String(s.id) === sid || String(s.admission_no || '').toLowerCase() === sid.toLowerCase());
+    if (!student) {
+      return jsonResponse({ success: false, message: 'Student not found.' }, 404);
+    }
+    if (body.first_name !== undefined && !String(body.first_name).trim()) {
+      return jsonResponse({ success: false, message: 'First name cannot be empty.' }, 400);
+    }
+    if (body.last_name !== undefined && !String(body.last_name).trim()) {
+      return jsonResponse({ success: false, message: 'Last name cannot be empty.' }, 400);
+    }
+    const classesMerged = mergeStoredRecords(dbData.classes || [], await loadStoreMap(env, 'classes_store'));
+    const updated = applyStudentEdit({ ...dbData, classes: classesMerged }, student, body);
+    updated.id = student.id;
+    updated.admission_no = student.admission_no;
+    await persistMutation(env, 'students_store', updated.id, updated);
+    return jsonResponse({
+      success: true,
+      message: `Updated records for ${updated.first_name} ${updated.last_name}.`,
+      student: updated,
+      data: updated,
     });
   }
 
   if (path.startsWith('/api/students/lookup/')) {
-    const adm = path.split('/')[4] || '';
-    const student = (dbData.students || []).find(s => (s.admission_no || '').toLowerCase() === adm.toLowerCase()) || dbData.students?.[0];
-    return jsonResponse({
-      success: true,
-      data: student || {}
-    });
+    const adm = decodeURIComponent(path.split('/')[4] || '');
+    const student = (dbData.students || []).find(s =>
+      String(s.admission_no || '').toLowerCase() === adm.toLowerCase());
+    if (!student) {
+      return jsonResponse({ success: false, message: `No pupil with admission number ${adm}.` }, 404);
+    }
+    return jsonResponse({ success: true, data: student });
   }
 
+  // Staff onboarding: persists the staff record (staff_store) and creates
+  // the portal login (users_store) so the credentials on the success
+  // screen actually sign in. Previously returned success, stored nothing.
   if (path === '/api/staff' && method === 'POST') {
+    const gate = leadershipGate(dbData, request);
+    if (gate.error) return gate.error;
+    const name = String(body.name || '').trim();
+    const roleLabel = String(body.role || '').trim();
+    if (!name || !roleLabel) {
+      return jsonResponse({ success: false, message: 'Staff name and role are required.' }, 400);
+    }
+    const staffMerged = mergeStoredRecords(dbData.staff || [], await loadStoreMap(env, 'staff_store'));
+    const userRole = { teacher: 'teacher', bursar: 'bursar', admin: 'admin', 'vice principal': 'admin' }[roleLabel.toLowerCase()] || 'teacher';
+    const now = new Date().toISOString();
+    const newId = Math.max(0, ...staffMerged.map(s => Number(s.id) || 0)) + 1;
+    const staffNo = `EPS-STF-${newId}`;
+    const record = {
+      id: newId,
+      staff_no: staffNo,
+      name,
+      role: roleLabel,
+      user_role: userRole,
+      email: String(body.email || '').trim() || null,
+      phone: String(body.phone || '').trim() || null,
+      qualification: String(body.qualification || '').trim() || null,
+      assigned_class: String(body.assigned_class || '').trim() || null,
+      is_active: 1,
+      date_employed: now.slice(0, 10),
+      created_at: now,
+      photo_url: null,
+      signature_url: null,
+    };
+    // Username from the name, uniquified against existing logins.
+    const baseUsername = name.toLowerCase().replace(/^(mr|mrs|miss|ms|dr|revd?|pastor)\.?\s+/i, '').replace(/[^a-z]/g, '');
+    let username = baseUsername || `staff${newId}`;
+    let suffix = 1;
+    while ((dbData.users || []).some(u => String(u.username || '').toLowerCase() === username)) {
+      suffix++;
+      username = `${baseUsername}${suffix}`;
+    }
+    record.username = username;
+    await persistMutation(env, 'staff_store', record.id, record);
+    const user = {
+      id: Math.max(0, ...(dbData.users || []).map(u => Number(u.id) || 0)) + 1,
+      username, role: userRole, reference_id: staffNo, full_name: name,
+      email: record.email, is_active: 1, created_at: now,
+      last_login: null, avatar_url: null, signature_url: null,
+    };
+    await persistMutation(env, 'users_store', user.id, user);
+    // A custom password from the form becomes the individual credential;
+    // a generic one stays on the generic + forced-change path.
+    const formPassword = String(body.password || '');
+    const genericForRole = STAFF_GENERIC_BY_ROLE[userRole] || [];
+    let shownPassword = formPassword;
+    if (formPassword && !GENERIC_PASSWORDS.includes(formPassword)) {
+      await saveUserCredential(env, username, formPassword);
+    } else if (!formPassword) {
+      shownPassword = genericForRole[0] || 'EagleStaff2025!';
+    }
     return jsonResponse({
       success: true,
-      message: 'Staff member onboarded successfully.'
-    });
+      message: `${name} onboarded successfully.`,
+      data: { id: record.id, staff_no: staffNo, name, role: roleLabel, user_role: userRole },
+      credentials: { username, password: shownPassword },
+    }, 201);
   }
 
   if (path === '/api/staff/profile') {
+    const profileUser = resolveTokenUser(dbData, extractPortalToken(request));
+    if (!profileUser) {
+      return jsonResponse({ success: false, message: 'Authentication required.' }, 401);
+    }
+    const staffMerged = mergeStoredRecords(dbData.staff || [], await loadStoreMap(env, 'staff_store'));
+    const myStaff = findStaffForUser({ ...dbData, staff: staffMerged }, profileUser);
+    if (!myStaff) {
+      return jsonResponse({ success: false, message: 'No staff record is linked to your account.' }, 404);
+    }
     if (method === 'PATCH' || method === 'PUT') {
-      const { photo_url, signature_url, blood_group, emergency_contact, phone, email } = body;
+      const updated = { ...myStaff };
+      for (const field of ['photo_url', 'signature_url', 'blood_group', 'emergency_contact', 'emergency_contact_name', 'phone', 'email', 'address']) {
+        if (body[field] !== undefined) updated[field] = body[field];
+      }
+      await persistMutation(env, 'staff_store', updated.id, updated);
       return jsonResponse({
         success: true,
-        message: 'Profile picture and signature credentials updated successfully.',
-        staff: {
-          photo_url,
-          signature_url,
-          blood_group: blood_group || 'O+',
-          emergency_contact: emergency_contact || '+234 907 558 0671',
-          phone,
-          email
-        }
+        message: 'Profile updated successfully.',
+        staff: updated,
       });
     }
-
-    const defaultStaff = (dbData.staff || [])[0] || {};
     return jsonResponse({
       success: true,
-      staff: defaultStaff,
+      staff: myStaff,
       id_card: {
-        staff_no: defaultStaff.staff_no || 'EPS-STF-01',
-        name: defaultStaff.name || 'Faculty Member',
-        role: defaultStaff.role || 'Senior Academic Faculty',
-        blood_group: 'O+',
-        issue_date: '09/2025',
-        expiry_date: '08/2028',
+        staff_no: myStaff.staff_no || null,
+        name: myStaff.name || null,
+        role: myStaff.role || null,
+        blood_group: myStaff.blood_group || null,
+        photo_url: myStaff.photo_url || null,
+        signature_url: myStaff.signature_url || null,
         school: {
           name: dbData.system?.name || 'Eagle Power Schools',
           motto: dbData.system?.motto || 'Love, Truth & Service',
-          phone: dbData.system?.admin_contact || '+234 907 558 0671'
+          phone: dbData.system?.admin_contact || null,
+          email: dbData.system?.admin_email || null,
+          website: 'https://eaglepowerschools.com.ng',
         }
       }
     });

@@ -675,6 +675,54 @@ export default function PortalDashboard({
   const [isEnrollingStudent, setIsEnrollingStudent] = useState(false);
   const [enrolledStudentSuccess, setEnrolledStudentSuccess] = useState(null);
 
+  // Pupil record edit (admin registry). Saves through PUT /students/:id,
+  // which persists to the pupil record store; the registry reloads after.
+  const [editingPupil, setEditingPupil] = useState(null);
+  const [pupilEditForm, setPupilEditForm] = useState({});
+  const [isSavingPupilEdit, setIsSavingPupilEdit] = useState(false);
+  const [pupilEditFeedback, setPupilEditFeedback] = useState(null);
+  const openPupilEdit = (s) => {
+    setEditingPupil(s);
+    setPupilEditFeedback(null);
+    setPupilEditForm({
+      first_name: s.first_name || '',
+      middle_name: s.middle_name || '',
+      last_name: s.last_name || '',
+      gender: s.gender || 'Male',
+      dob: s.dob || '',
+      class_id: s.class_id || '',
+      guardian_name: s.guardian_name || '',
+      guardian_phone: s.guardian_phone || '',
+      guardian_email: s.guardian_email || '',
+      is_active: s.is_active !== undefined ? s.is_active : 1,
+    });
+  };
+  const handleSavePupilEdit = async (e) => {
+    if (e) e.preventDefault();
+    if (!editingPupil) return;
+    setIsSavingPupilEdit(true);
+    setPupilEditFeedback(null);
+    try {
+      const res = await fetch(`${API_BASE}/students/${editingPupil.id}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {})
+        },
+        body: JSON.stringify(pupilEditForm)
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.message || 'Failed to save pupil record.');
+      await fetchAllData();
+      setPupilEditFeedback({ type: 'success', text: data.message || 'Pupil record updated.' });
+      setTimeout(() => setEditingPupil(null), 900);
+    } catch (err) {
+      setPupilEditFeedback({ type: 'error', text: err.message });
+    } finally {
+      setIsSavingPupilEdit(false);
+    }
+  };
+
   // Teacher Class Assignment States
   const [assignClassModalOpen, setAssignClassModalOpen] = useState(false);
   const [selectedClassForTeacher, setSelectedClassForTeacher] = useState(null);
@@ -5400,6 +5448,12 @@ export default function PortalDashboard({
                                 {s.is_active ? 'Active' : 'Inactive'}
                               </span>
                               <div className="flex items-center gap-1.5">
+                                <button
+                                  onClick={() => openPupilEdit(s)}
+                                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold text-[10px] border border-slate-700 transition-colors"
+                                >
+                                  Edit
+                                </button>
                                 <button
                                   onClick={() => {
                                     setSelectedStudentAdmNo(s.admission_no);
@@ -10785,6 +10839,114 @@ export default function PortalDashboard({
         )}
 
         {/* Modal: Enroll Student & Parent */}
+        {editingPupil && (
+          <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-3 overflow-y-auto">
+            <div className="bg-slate-900 rounded-3xl max-w-lg w-full p-5 sm:p-6 border border-slate-800 text-left space-y-4 max-h-[92vh] overflow-y-auto my-auto">
+              <div className="flex justify-between items-start gap-3">
+                <div>
+                  <h4 className="text-base font-extrabold text-white">Edit Pupil Record</h4>
+                  <p className="text-[11px] text-slate-400">
+                    {editingPupil.admission_no} · {editingPupil.class_name || 'No class'} · admission number cannot be changed
+                  </p>
+                </div>
+                <button onClick={() => setEditingPupil(null)} className="text-slate-400 hover:text-white shrink-0" aria-label="Close">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {pupilEditFeedback && (
+                <div className={`p-3 rounded-xl text-xs font-bold border ${pupilEditFeedback.type === 'success'
+                  ? 'bg-emerald-950 border-emerald-700 text-emerald-200'
+                  : 'bg-red-950 border-red-800 text-red-200'}`}>
+                  {pupilEditFeedback.text}
+                </div>
+              )}
+
+              <form onSubmit={handleSavePupilEdit} className="space-y-3 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-slate-300 font-bold mb-1">First Name *</label>
+                    <input required value={pupilEditForm.first_name || ''} onChange={(e) => setPupilEditForm(prev => ({ ...prev, first_name: e.target.value }))}
+                      className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white font-bold focus:outline-none focus:border-amber-400" />
+                  </div>
+                  <div>
+                    <label className="block text-slate-300 font-bold mb-1">Middle Name</label>
+                    <input value={pupilEditForm.middle_name || ''} onChange={(e) => setPupilEditForm(prev => ({ ...prev, middle_name: e.target.value }))}
+                      className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white font-bold focus:outline-none focus:border-amber-400" />
+                  </div>
+                  <div>
+                    <label className="block text-slate-300 font-bold mb-1">Last Name *</label>
+                    <input required value={pupilEditForm.last_name || ''} onChange={(e) => setPupilEditForm(prev => ({ ...prev, last_name: e.target.value }))}
+                      className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white font-bold focus:outline-none focus:border-amber-400" />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-slate-300 font-bold mb-1">Gender</label>
+                    <select value={pupilEditForm.gender || 'Male'} onChange={(e) => setPupilEditForm(prev => ({ ...prev, gender: e.target.value }))}
+                      className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white font-bold focus:outline-none focus:border-amber-400">
+                      <option>Male</option>
+                      <option>Female</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-slate-300 font-bold mb-1">Date of Birth</label>
+                    <input type="date" value={pupilEditForm.dob || ''} onChange={(e) => setPupilEditForm(prev => ({ ...prev, dob: e.target.value }))}
+                      className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white font-bold focus:outline-none focus:border-amber-400" />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-slate-300 font-bold mb-1">Class</label>
+                    <select value={pupilEditForm.class_id || ''} onChange={(e) => setPupilEditForm(prev => ({ ...prev, class_id: e.target.value }))}
+                      className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white font-bold focus:outline-none focus:border-amber-400">
+                      <option value="">Select class</option>
+                      {(classes || []).map(c => (
+                        <option key={c.id} value={c.id}>{c.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-slate-300 font-bold mb-1">Status</label>
+                    <select value={pupilEditForm.is_active} onChange={(e) => setPupilEditForm(prev => ({ ...prev, is_active: Number(e.target.value) }))}
+                      className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white font-bold focus:outline-none focus:border-amber-400">
+                      <option value={1}>Active</option>
+                      <option value={0}>Inactive</option>
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Guardian Name</label>
+                  <input value={pupilEditForm.guardian_name || ''} onChange={(e) => setPupilEditForm(prev => ({ ...prev, guardian_name: e.target.value }))}
+                    className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white font-bold focus:outline-none focus:border-amber-400" />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-slate-300 font-bold mb-1">Guardian Phone</label>
+                    <input value={pupilEditForm.guardian_phone || ''} onChange={(e) => setPupilEditForm(prev => ({ ...prev, guardian_phone: e.target.value }))}
+                      className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white font-bold focus:outline-none focus:border-amber-400" />
+                  </div>
+                  <div>
+                    <label className="block text-slate-300 font-bold mb-1">Guardian Email</label>
+                    <input type="email" value={pupilEditForm.guardian_email || ''} onChange={(e) => setPupilEditForm(prev => ({ ...prev, guardian_email: e.target.value }))}
+                      className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white font-bold focus:outline-none focus:border-amber-400" />
+                  </div>
+                </div>
+                <div className="flex gap-2 pt-1">
+                  <button type="button" onClick={() => setEditingPupil(null)}
+                    className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs border border-slate-700">
+                    Cancel
+                  </button>
+                  <button type="submit" disabled={isSavingPupilEdit}
+                    className="flex-1 px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-500 disabled:opacity-60 text-slate-950 font-black text-xs">
+                    {isSavingPupilEdit ? 'Saving...' : 'Save Changes'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
         {enrollStudentModalOpen && (
           <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in">
             <div className="bg-slate-900 rounded-3xl max-w-2xl w-full p-6 border border-slate-800 text-left space-y-4 max-h-[90vh] overflow-y-auto">

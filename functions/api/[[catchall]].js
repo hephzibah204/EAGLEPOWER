@@ -675,6 +675,25 @@ function isScoredMark(m) {
   return Number.isFinite(total) && total !== 0;
 }
 
+// Whole-class result sheets are staff data: they were readable with no
+// sign-in at all until 2026-12-11. Returns an error Response when the
+// caller may not see this class's sheet, else null. Teachers are
+// limited to their form class, the same rule as report cards; the
+// portal already sends the staff token with these requests.
+function broadsheetGate(dbData, request, cls) {
+  const user = resolveTokenUser(dbData, extractPortalToken(request));
+  if (!user) {
+    return jsonResponse({ success: false, message: 'Authentication required.' }, 401);
+  }
+  if (user.role === 'student' || user.role === 'parent') {
+    return jsonResponse({ success: false, message: 'Access denied: class result sheets are for school staff.' }, 403);
+  }
+  if (user.role === 'teacher' && !isClassFormTeacher(findStaffForUser(dbData, user), cls)) {
+    return jsonResponse({ success: false, message: 'Access denied: class result sheets are limited to your assigned class.' }, 403);
+  }
+  return null;
+}
+
 async function loadMergedMarks(env, dbData) {
   const storeMap = await loadStoreMap(env, 'marks_store');
   // Stored (teacher-saved) marks come first so they win over baseline rows.
@@ -3777,10 +3796,15 @@ async function handleRequest(context, dbData) {
     const classId = url.searchParams.get('class_id');
     const session = url.searchParams.get('session') || '2026/2027';
     const term = url.searchParams.get('term') || 'First Term';
-    const cls = classId ? (dbData.classes || []).find(c => String(c.id) === String(classId)) : null;
+    // Merged classes: form-teacher assignments saved in the portal
+    // (SS3, JSS1) live in classes_store, not the baseline.
+    const classesMerged = mergeStoredRecords(dbData.classes || [], await loadStoreMap(env, 'classes_store'));
+    const cls = classId ? classesMerged.find(c => String(c.id) === String(classId)) : null;
     if (!cls) {
       return jsonResponse({ success: false, message: 'Class not found.' }, 404);
     }
+    const gate = broadsheetGate(dbData, request, cls);
+    if (gate) return gate;
     const classStudents = (dbData.students || []).filter(s2 => String(s2.class_id) === String(cls.id));
     const studentIds = new Set(classStudents.map(s2 => String(s2.id)));
     const allMarks = await loadMergedMarks(env, dbData);
@@ -4669,10 +4693,13 @@ async function handleRequest(context, dbData) {
   if (path === '/api/exams/annual-broadsheet') {
     const classId = url.searchParams.get('class_id');
     const session = url.searchParams.get('session') || '2026/2027';
-    const cls = classId ? (dbData.classes || []).find(c => String(c.id) === String(classId)) : null;
+    const classesMerged = mergeStoredRecords(dbData.classes || [], await loadStoreMap(env, 'classes_store'));
+    const cls = classId ? classesMerged.find(c => String(c.id) === String(classId)) : null;
     if (!cls) {
       return jsonResponse({ success: false, message: 'Class not found.' }, 404);
     }
+    const gate = broadsheetGate(dbData, request, cls);
+    if (gate) return gate;
     const classStudents = (dbData.students || []).filter(s2 => String(s2.class_id) === String(cls.id));
     const studentIds = new Set(classStudents.map(s2 => String(s2.id)));
     const TERMS = ['First Term', 'Second Term', 'Third Term'];

@@ -68,12 +68,16 @@ export default function StudentMasterConsole({ authToken, classes = [], onEnroll
     setTimeout(() => setFeedback(null), 5000);
   };
 
-  const fetchStudents = useCallback(async () => {
+  // The page label only advances when its fetch succeeds. Before this,
+  // tapping Next on a slow connection advanced the label to Page 2 while
+  // the list still showed page 1, and Next then disabled itself - the
+  // remaining pupils became unreachable (Adaeze, JSS1, 2026-12-11).
+  const fetchStudents = useCallback(async (targetPage = 1) => {
     const requestId = ++latestRequest.current;
     setLoading(true);
     try {
       const params = new URLSearchParams();
-      params.append('page', page);
+      params.append('page', targetPage);
       params.append('limit', pageSize);
       if (searchQuery.trim()) params.append('q', searchQuery.trim());
       if (selectedClassId) params.append('class_id', selectedClassId);
@@ -93,17 +97,20 @@ export default function StudentMasterConsole({ authToken, classes = [], onEnroll
         }
         setStudents(list);
         setTotalCount(data.total ?? list.length);
+        setPage(targetPage);
+      } else {
+        showFeedback('error', data.message || 'Failed to load that page. Please tap Next again.');
       }
     } catch {
       if (requestId !== latestRequest.current) return;
-      showFeedback('error', 'Failed to retrieve students registry.');
+      showFeedback('error', 'Network problem loading that page. Please tap Next again.');
     } finally {
       if (requestId === latestRequest.current) setLoading(false);
     }
-  }, [API_BASE, authToken, page, searchQuery, selectedClassId, selectedStatus]);
+  }, [API_BASE, authToken, searchQuery, selectedClassId, selectedStatus]);
 
   useEffect(() => {
-    fetchStudents();
+    fetchStudents(1);
   }, [fetchStudents]);
 
   // Open Edit Modal
@@ -174,7 +181,7 @@ export default function StudentMasterConsole({ authToken, classes = [], onEnroll
       if (res.ok && data.success) {
         showFeedback('success', `Updated records for ${editForm.first_name} ${editForm.last_name}.`);
         setEditingStudent(null);
-        fetchStudents();
+        fetchStudents(page);
       } else {
         showFeedback('error', data.message || 'Failed to update student profile.');
       }
@@ -208,7 +215,7 @@ export default function StudentMasterConsole({ authToken, classes = [], onEnroll
         setTransferringStudent(null);
         setTargetClassId('');
         setTransferReason('');
-        fetchStudents();
+        fetchStudents(page);
       } else {
         showFeedback('error', data.message || 'Transfer failed.');
       }
@@ -242,7 +249,7 @@ export default function StudentMasterConsole({ authToken, classes = [], onEnroll
         setBulkPromoteOpen(false);
         setSelectedStudentIds(new Set());
         setTargetClassId('');
-        fetchStudents();
+        fetchStudents(page);
       } else {
         showFeedback('error', data.message || 'Bulk promotion failed.');
       }
@@ -307,7 +314,7 @@ export default function StudentMasterConsole({ authToken, classes = [], onEnroll
           )}
 
           <button
-            onClick={fetchStudents}
+            onClick={() => fetchStudents(page)}
             disabled={loading}
             className="p-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 border border-slate-700/60 transition-all flex items-center gap-1.5 text-xs font-bold"
             title="Refresh Registry"
@@ -338,7 +345,7 @@ export default function StudentMasterConsole({ authToken, classes = [], onEnroll
           <input
             type="text"
             value={searchQuery}
-            onChange={(e) => { setSearchQuery(e.target.value); setPage(1); }}
+            onChange={(e) => { setSearchQuery(e.target.value); }}
             placeholder="Search by name, admission no, or guardian phone..."
             className="w-full pl-10 pr-4 py-2 bg-slate-950/80 border border-slate-800 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-400/80 transition-colors"
           />
@@ -349,7 +356,7 @@ export default function StudentMasterConsole({ authToken, classes = [], onEnroll
           <Filter className="w-3.5 h-3.5 text-slate-400" />
           <select
             value={selectedClassId}
-            onChange={(e) => { setSelectedClassId(e.target.value); setPage(1); }}
+            onChange={(e) => { setSelectedClassId(e.target.value); }}
             aria-label="Filter students by class"
             className="px-3 py-2 bg-slate-950/80 border border-slate-800 rounded-xl text-xs text-slate-200 focus:outline-none focus:border-amber-400/80"
           >
@@ -363,7 +370,7 @@ export default function StudentMasterConsole({ authToken, classes = [], onEnroll
         {/* Status Filter */}
         <select
           value={selectedStatus}
-          onChange={(e) => { setSelectedStatus(e.target.value); setPage(1); }}
+          onChange={(e) => { setSelectedStatus(e.target.value); }}
           aria-label="Filter students by status"
           className="px-3 py-2 bg-slate-950/80 border border-slate-800 rounded-xl text-xs text-slate-200 focus:outline-none focus:border-amber-400/80"
         >
@@ -513,24 +520,35 @@ export default function StudentMasterConsole({ authToken, classes = [], onEnroll
         {/* Pagination & Count */}
         <div className="p-4 bg-slate-950/70 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
           <div>
-            Showing <span className="font-bold text-white">{students.length}</span> of{' '}
-            <span className="font-bold text-white">{totalCount}</span> pupils
+            {totalCount > 0 ? (
+              <>
+                Showing{' '}
+                <span className="font-bold text-white">
+                  {(page - 1) * pageSize + 1}–{(page - 1) * pageSize + students.length}
+                </span>{' '}
+                of <span className="font-bold text-white">{totalCount}</span> pupils
+              </>
+            ) : (
+              <>No pupils found</>
+            )}
           </div>
           <div className="flex items-center gap-2">
             <button
-              onClick={() => setPage(p => Math.max(1, p - 1))}
-              disabled={page <= 1}
-              className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white font-bold"
+              onClick={() => fetchStudents(page - 1)}
+              disabled={page <= 1 || loading}
+              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white font-bold"
             >
               Previous
             </button>
-            <span className="px-2 font-bold text-amber-400">Page {page}</span>
+            <span className="px-2 font-bold text-amber-400">
+              Page {page} of {Math.max(1, Math.ceil(totalCount / pageSize))}
+            </span>
             <button
-              onClick={() => setPage(p => p + 1)}
-              disabled={page * pageSize >= totalCount}
-              className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white font-bold"
+              onClick={() => fetchStudents(page + 1)}
+              disabled={loading || page >= Math.ceil(totalCount / pageSize)}
+              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white font-bold"
             >
-              Next
+              {loading ? 'Loading...' : 'Next'}
             </button>
           </div>
         </div>

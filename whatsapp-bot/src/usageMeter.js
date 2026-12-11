@@ -9,8 +9,9 @@
 // which closes the cycle and opens the next one.
 //
 // State persists in the bot data dir (whatsapp-usage.json) so the count
-// survives restarts and redeploys. Alert sends go through the raw socket
-// sender supplied at init and are NOT themselves counted.
+// survives restarts and redeploys. Alert sends are counted like every
+// other outbound message (Abiodun, 2026-12-11: any bot response coming
+// from the server must be counted - no exceptions).
 
 import fs from "fs";
 import path from "path";

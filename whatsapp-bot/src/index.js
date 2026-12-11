@@ -120,15 +120,18 @@ async function startBot() {
   });
   activeSocket = sock;
 
-  // WhatsApp usage meter: every outbound message is counted at ₦10.
-  // Alerts go through the raw (unwrapped) sender so they are not counted;
-  // every other send on this socket counts, whoever triggers it
-  // (chat replies, reminders, weekly reports, OTP).
+  // WhatsApp usage meter: EVERY outbound message is counted at ₦10,
+  // billing alerts included (Abiodun's ruling, 2026-12-11: any bot
+  // response coming from the server must be counted). Alerts send via
+  // the raw sender to avoid double-wrapping, then record each send;
+  // every other send on this socket counts through the wrapper below,
+  // whoever triggers it (chat replies, reminders, weekly reports, OTP).
   const rawSendMessage = sock.sendMessage.bind(sock);
   initUsageMeter(async (text) => {
     for (const leader of LEADERSHIP_RECIPIENTS) {
       try {
         await rawSendMessage(`${leader.phone}@s.whatsapp.net`, { text });
+        recordOutboundMessage();
       } catch (e) {
         console.warn("[Usage Meter] Alert send failed:", e.message);
       }

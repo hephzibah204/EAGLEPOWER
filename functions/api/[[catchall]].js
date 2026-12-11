@@ -568,6 +568,43 @@ async function loadMergedInvoices(env, dbData) {
   return mergeStoredRecords(dbData.invoices || [], await loadStoreMap(env, 'invoices_store'));
 }
 
+// Records a payment received against an invoice: persists the payment
+// (payments_store) and moves the invoice's amount_paid/status
+// (invoices_store). Shared by the bursar route and the executive alias,
+// which previously claimed success and recorded nothing (2026-12-11).
+// Returns { status, payload } for the caller to shape its response.
+async function recordInvoicePayment(env, dbData, user, body) {
+  const { invoice_id, amount, payment_method, reference } = body || {};
+  const amt = parseFloat(amount);
+  if (!invoice_id || !Number.isFinite(amt) || amt <= 0) {
+    return { status: 400, payload: { success: false, message: 'invoice_id and a positive amount are required.' } };
+  }
+  const invoices = await loadMergedInvoices(env, dbData);
+  const invoice = invoices.find(i => String(i.id) === String(invoice_id));
+  if (!invoice) {
+    return { status: 404, payload: { success: false, message: 'Invoice not found.' } };
+  }
+  const receiptNo = reference || `RCT-${Date.now()}`;
+  const payment = {
+    id: `${invoice.id}|${receiptNo}`,
+    invoice_id: invoice.id,
+    amount: amt,
+    payment_method: payment_method || 'Cash',
+    reference: receiptNo,
+    recorded_by: user.username,
+    paid_at: new Date().toISOString()
+  };
+  await persistMutation(env, 'payments_store', payment.id, payment);
+  const newPaid = Math.round(((Number(invoice.amount_paid) || 0) + amt) * 100) / 100;
+  const updatedInvoice = {
+    ...invoice,
+    amount_paid: newPaid,
+    status: newPaid >= Number(invoice.amount_due || 0) ? 'Paid' : 'Part Paid'
+  };
+  await persistMutation(env, 'invoices_store', String(invoice.id), updatedInvoice);
+  return { status: 200, amount: amt, receiptNo, invoice: updatedInvoice };
+}
+
 async function loadMergedVisitors(env, dbData) {
   return mergeStoredRecords(dbData.visitors || [], await loadStoreMap(env, 'visitors_store'));
 }
@@ -3601,11 +3638,20 @@ async function handleRequest(context, dbData) {
   }
 
   if (path === '/api/executive/finance/record-payment' && method === 'POST') {
-    const { invoice_id, amount = 0 } = body;
+    const payUser = resolveTokenUser(dbData, extractPortalToken(request));
+    if (!payUser) {
+      return jsonResponse({ success: false, message: 'Authentication required.' }, 401);
+    }
+    if (!['bursar', 'admin', 'superadmin'].includes(payUser.role)) {
+      return jsonResponse({ success: false, message: 'Only the bursar and school leadership can record payments.' }, 403);
+    }
+    const result = await recordInvoicePayment(env, dbData, payUser, body);
+    if (!result.invoice) return jsonResponse(result.payload, result.status);
     return jsonResponse({
       success: true,
-      message: `Payment of ₦${Number(amount).toLocaleString()} recorded successfully.`,
-      invoice: { id: invoice_id, amount_paid: Number(amount), status: 'Paid' }
+      message: `Payment of ₦${result.amount.toLocaleString()} recorded. Invoice is now ${result.invoice.status}.`,
+      receipt_no: result.receiptNo,
+      invoice: result.invoice
     });
   }
 
@@ -5521,39 +5567,13 @@ async function handleRequest(context, dbData) {
     if (!['bursar', 'admin', 'superadmin'].includes(payUser.role)) {
       return jsonResponse({ success: false, message: 'Only the bursar and school leadership can record payments.' }, 403);
     }
-    const { invoice_id, amount, payment_method, reference } = body;
-    const amt = parseFloat(amount);
-    if (!invoice_id || !Number.isFinite(amt) || amt <= 0) {
-      return jsonResponse({ success: false, message: 'invoice_id and a positive amount are required.' }, 400);
-    }
-    const invoices = await loadMergedInvoices(env, dbData);
-    const invoice = invoices.find(i => String(i.id) === String(invoice_id));
-    if (!invoice) {
-      return jsonResponse({ success: false, message: 'Invoice not found.' }, 404);
-    }
-    const receiptNo = reference || `RCT-${Date.now()}`;
-    const payment = {
-      id: `${invoice.id}|${receiptNo}`,
-      invoice_id: invoice.id,
-      amount: amt,
-      payment_method: payment_method || 'Cash',
-      reference: receiptNo,
-      recorded_by: payUser.username,
-      paid_at: new Date().toISOString()
-    };
-    await persistMutation(env, 'payments_store', payment.id, payment);
-    const newPaid = Math.round(((Number(invoice.amount_paid) || 0) + amt) * 100) / 100;
-    const updatedInvoice = {
-      ...invoice,
-      amount_paid: newPaid,
-      status: newPaid >= Number(invoice.amount_due || 0) ? 'Paid' : 'Part Paid'
-    };
-    await persistMutation(env, 'invoices_store', String(invoice.id), updatedInvoice);
+    const result = await recordInvoicePayment(env, dbData, payUser, body);
+    if (!result.invoice) return jsonResponse(result.payload, result.status);
     return jsonResponse({
       success: true,
       message: 'Payment recorded and student clearance updated successfully.',
-      receipt_no: receiptNo,
-      data: updatedInvoice
+      receipt_no: result.receiptNo,
+      data: result.invoice
     });
   }
 

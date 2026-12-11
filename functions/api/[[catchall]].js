@@ -2797,9 +2797,14 @@ async function handleRequest(context, dbData) {
       try { await env.DB.prepare('DELETE FROM pwd_change_tokens WHERE username = ?1').bind(targetKey).run(); } catch {}
     }
     for (const [k, v] of changeTokenMemory) if (v.username === targetKey) changeTokenMemory.delete(k);
+    // A reset must also release any sign-in lockout: the usual story is
+    // the teacher forgot the password, tried repeatedly, and locked the
+    // account - resetting the password alone left her still locked out
+    // with the correct new password (Nwarisi Nneka, 2026-12-11).
+    await clearLoginFailure(env, `user:${targetKey}`);
     return jsonResponse({
       success: true,
-      message: `Password for user '${target.username}' was updated successfully.`
+      message: `Password for user '${target.username}' was updated successfully. They should sign in with username '${target.username}' and the new password.`
     });
   }
 

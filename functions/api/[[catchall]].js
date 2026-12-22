@@ -924,10 +924,12 @@ function getPromotionDecision(cumulativeAverage, currentTerm) {
 // generateAiReportComments port (server/src/services/inHouseAi.js): the
 // fallback remarks used only when no teacher/principal comment was saved.
 // Derived from the pupil's real average, position and register attendance.
-function generateReportComments({ firstName, average, position, classSize, attendance }) {
+function generateReportComments({ firstName, average, position, classSize, attendance, showPosition = false }) {
   const name = (firstName || 'The scholar').trim();
   const avg = typeof average === 'number' ? average : parseFloat(average) || 50;
-  const posNum = typeof position === 'number' ? position : parseInt(position) || 0;
+  // School policy (Adaeze, 2026-12-22): positions are hidden by default
+  // to avoid unhealthy competition; remarks must not leak them either.
+  const posNum = showPosition ? (typeof position === 'number' ? position : parseInt(position) || 0) : 0;
   const totalStudents = typeof classSize === 'number' ? classSize : parseInt(classSize) || 0;
 
   let teacherComment = '';
@@ -1739,19 +1741,21 @@ async function handleRequest(context, dbData) {
   const path = url.pathname.replace(/\/$/, '');
   const method = request.method.toUpperCase();
 
-  // School-configurable settings (D1 school_settings_store, row 'school'),
-  // loaded once per isolate and kept current by the settings PUT. Routes
-  // read dbData.school_settings; anything unset falls back to the
-  // baseline system_settings and then to coded defaults.
-  if (!dbData.school_settings) {
-    dbData.school_settings = dbData.system_settings || {};
-    try {
-      const settingsMap = await loadStoreMap(env, 'school_settings_store');
-      const settingsRow = settingsMap.get('school');
-      if (settingsRow && !settingsRow.deleted && settingsRow.data) {
-        dbData.school_settings = { ...(dbData.system_settings || {}), ...settingsRow.data };
-      }
-    } catch { /* coded defaults apply */ }
+  // School-configurable settings (D1 school_settings_store, row 'school').
+  // Loaded fresh per request: caching on the module-level baseline meant
+  // a settings PUT never took effect in warm isolates (the PUT mutates a
+  // per-request copy), so nursery CA and show_position changes silently
+  // did nothing until the isolate recycled. Routes read
+  // dbData.school_settings; anything unset falls back to the baseline
+  // system_settings and then to coded defaults.
+  try {
+    const settingsMap = await loadStoreMap(env, 'school_settings_store');
+    const settingsRow = settingsMap.get('school');
+    dbData.school_settings = (settingsRow && !settingsRow.deleted && settingsRow.data)
+      ? { ...(dbData.system_settings || {}), ...settingsRow.data }
+      : { ...(dbData.system_settings || {}) };
+  } catch {
+    if (!dbData.school_settings) dbData.school_settings = { ...(dbData.system_settings || {}) };
   }
 
   // Handle CORS preflight
@@ -2927,7 +2931,10 @@ async function handleRequest(context, dbData) {
       // The one setting that is truly configurable today: the Nursery
       // division's total CA maximum (default 20). Always present so the
       // settings form can bind to it.
-      nursery_ca_max: nurseryCaTotal(dbData.school_settings)
+      nursery_ca_max: nurseryCaTotal(dbData.school_settings),
+      // Positions on report cards: hidden unless leadership turns them
+      // on (school policy, Adaeze 2026-12-22).
+      show_position: dbData.school_settings?.show_position === true
     };
     if (method === 'PUT') {
       const settingsUser = resolveTokenUser(dbData, extractPortalToken(request));
@@ -2945,13 +2952,16 @@ async function handleRequest(context, dbData) {
         }
         next.nursery_ca_max = Math.round(n);
       }
+      if (body.show_position !== undefined) {
+        next.show_position = body.show_position === true;
+      }
       next.updated_at = new Date().toISOString();
       await persistMutation(env, 'school_settings_store', 'school', next);
       dbData.school_settings = next;
       return jsonResponse({
         success: true,
         message: 'Institutional parameters saved successfully.',
-        data: { ...settingsView, ...next, nursery_ca_max: nurseryCaTotal(next) }
+        data: { ...settingsView, ...next, nursery_ca_max: nurseryCaTotal(next), show_position: next.show_position === true }
       });
     }
     return jsonResponse({ success: true, data: settingsView });
@@ -4746,15 +4756,29 @@ async function handleRequest(context, dbData) {
     const nextTermResumption = extraRow?.next_term_resumption || null;
     const chosenTemplate = extraRow?.template || 'ELITE';
 
+    const showPosition = dbData.school_settings?.show_position === true;
     const generated = generateReportComments({
       firstName: student.first_name,
       average,
       position: myPosition,
       classSize: rankableCount,
-      attendance
+      attendance,
+      showPosition
     });
-    const teacherComment = extraRow?.teacher_comment || generated.teacher_comment;
-    const principalComment = extraRow?.principal_comment || generated.principal_comment;
+    // Saved remarks written while positions showed may name the pupil's
+    // position ("finishing 3rd in class"). While positions are hidden,
+    // drop those sentences so the card does not leak what the policy
+    // hides; the teacher's other words stay. Empty result falls back
+    // to the generated average-based remark.
+    const stripPositionSentences = (text) => {
+      if (!text || showPosition) return text;
+      const kept = String(text).split(/(?<=[.!])\s+/)
+        .filter(s => !/position|finishing\s+\d+(st|nd|rd|th)\b|ranked\s+\d/i.test(s))
+        .join(' ').trim();
+      return kept || null;
+    };
+    const teacherComment = stripPositionSentences(extraRow?.teacher_comment) || generated.teacher_comment;
+    const principalComment = stripPositionSentences(extraRow?.principal_comment) || generated.principal_comment;
 
     // Annual progression across the session's three terms.
     const TERMS = ['First Term', 'Second Term', 'Third Term'];
@@ -4872,6 +4896,7 @@ async function handleRequest(context, dbData) {
           total_obtained: totalObtained,
           total_obtainable: gradedMarks.length * 100,
           average_percentage: average,
+          show_position: showPosition,
           class_position: ordinalOrDash(myPosition),
           class_size: rankableCount,
           total_enrolled: classmates.length,
@@ -4910,6 +4935,7 @@ async function handleRequest(context, dbData) {
         }
       },
       standard_report: {
+        showPosition,
         school: {
           name: 'Eagle Power Schools',
           motto: 'Love, Truth & Service',

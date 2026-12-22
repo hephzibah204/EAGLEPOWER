@@ -5024,6 +5024,19 @@ export default function PortalDashboard({
                           <p className="text-[10px] text-slate-500 mt-1">For Nursery, Creche and Pre-Nursery classes only. The total is split evenly between CA1 and CA2, and the exam takes the rest of 100. Default is 20 (CA1 10 + CA2 10, Exam 80). Primary and Secondary keep their standard schemes.</p>
                         </div>
 
+                        <div>
+                          <label className="flex items-center gap-2.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={systemSettings.show_position === true}
+                              onChange={(e) => setSystemSettings({ ...systemSettings, show_position: e.target.checked })}
+                              className="w-4 h-4 accent-amber-400"
+                            />
+                            <span className="text-slate-300 font-bold">Show positions on report cards</span>
+                          </label>
+                          <p className="text-[10px] text-slate-500 mt-1">Off by default, per school policy: pupils are encouraged by their average, not ranked against each other. When off, no class or subject position appears on any report card or in generated remarks. The staff broadsheet still shows positions for internal use.</p>
+                        </div>
+
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <div>
                             <label className="block text-slate-400 font-bold mb-1">Next Resumption Date</label>
@@ -8824,15 +8837,17 @@ export default function PortalDashboard({
                       </div>
 
                       {/* Standings Cards */}
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3 bg-slate-900 rounded-2xl border border-slate-800">
+                      <div className={`grid grid-cols-2 ${studentReportCard.performance_summary?.show_position === true ? 'sm:grid-cols-4' : 'sm:grid-cols-3'} gap-3 p-3 bg-slate-900 rounded-2xl border border-slate-800`}>
                         <div>
                           <span className="text-[10px] text-slate-400 uppercase block">Student Name</span>
                           <strong className="text-white text-xs">{studentReportCard.student?.full_name || ''}</strong>
                         </div>
+                        {studentReportCard.performance_summary?.show_position === true && (
                         <div>
                           <span className="text-[10px] text-slate-400 uppercase block">Class Standing</span>
                           <strong className="text-amber-400 text-xs">{studentReportCard.performance_summary?.class_position || '—'}</strong>
                         </div>
+                        )}
                         <div>
                           <span className="text-[10px] text-slate-400 uppercase block">Term Average</span>
                           <strong className="text-emerald-400 text-xs">{studentReportCard.performance_summary?.average_percentage ?? '—'}%</strong>

@@ -2755,8 +2755,12 @@ async function handleRequest(context, dbData) {
     return jsonResponse({ success: false, message: 'Staff communication route not available on this service yet.' }, 404);
   }
 
-  // 5. SuperAdmin User Accounts & IAM Console
+  // 5. User Accounts & IAM Console (leadership: admin + superadmin,
+  // so the Principal can cover account duties when the VP travels;
+  // opened to admin 2026-12-22. This list was previously ungated.)
   if (path === '/api/users' || path === '/api/executive/users') {
+    const gate = leadershipGate(dbData, request);
+    if (gate.error) return gate.error;
     const listFlags = await loadUserFlags(env);
     const users = (dbData.users || []).map(u => listFlags.has(String(u.id)) ? { ...u, is_active: listFlags.get(String(u.id)) } : u);
     const role = url.searchParams.get('role');

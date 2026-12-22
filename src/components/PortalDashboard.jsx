@@ -1277,7 +1277,7 @@ export default function PortalDashboard({
 
   // Auto-fetch for SuperAdmin tabs
   useEffect(() => {
-    if (activeTab === 'users' && (activeRole === 'superadmin')) {
+    if (activeTab === 'users' && (activeRole === 'superadmin' || activeRole === 'admin')) {
       fetchUsers(userPage, userRoleFilter, userStatusFilter, userSearchQuery);
     } else if (activeTab === 'system_settings') {
       fetchSystemSettings();
@@ -4059,6 +4059,18 @@ export default function PortalDashboard({
                         <span>Staff Faculty</span>
                       </button>
                       <button
+                        onClick={() => {
+                          setActiveTab('users');
+                          fetchUsers(1);
+                        }}
+                        className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl font-bold transition-colors ${
+                          activeTab === 'users' ? 'bg-amber-400 text-slate-950 font-black shadow-sm' : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        <UserCheck className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                        <span>User Accounts</span>
+                      </button>
+                      <button
                         onClick={() => setActiveTab('staff_attendance')}
                         className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl font-bold transition-colors ${
                           activeTab === 'staff_attendance' ? 'bg-amber-400/10 text-amber-400 border border-amber-400/30' : 'text-slate-400 hover:text-white'
@@ -4717,7 +4729,7 @@ export default function PortalDashboard({
 
               {/* SUPERADMIN: User IAM Directory & Access Control */}
 
-              {(activeRole === 'superadmin') && activeTab === 'users' && (
+              {(activeRole === 'superadmin' || activeRole === 'admin') && activeTab === 'users' && (
                 <div className="space-y-5 animate-in fade-in">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
